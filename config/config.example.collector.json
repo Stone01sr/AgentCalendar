@@ -1,0 +1,8 @@
+{
+  "role": "collector",
+  "machine_id": "mac-mini-worker",
+  "hub_url": "http://100.64.0.12:18920",
+  "hub_report_token": "replace-with-your-shared-secret",
+  "poll_interval_seconds": 120,
+  "enabled_adapters": ["claude", "codex", "agy"]
+}

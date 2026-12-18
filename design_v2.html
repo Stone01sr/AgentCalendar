@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AgentCalendar — macOS Menu Bar Prototype</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+      /* 模拟多彩桌面壁纸，方便直观感受半透明毛玻璃透底效果 */
+      background:
+        radial-gradient(circle at 76% 18%, rgba(56, 189, 248, 0.42), transparent 34%),
+        radial-gradient(circle at 88% 48%, rgba(168, 85, 247, 0.36), transparent 36%),
+        radial-gradient(circle at 62% 62%, rgba(16, 185, 129, 0.28), transparent 38%),
+        radial-gradient(circle at 20% 80%, rgba(245, 158, 11, 0.18), transparent 42%),
+        linear-gradient(135deg, #0d111a 0%, #141926 50%, #0b0e15 100%);
+      background-attachment: fixed;
+      color: #f4f4f5;
+      min-height: 100vh;
+      overflow-x: hidden;
+    }
+    .glass-bar {
+      background: rgba(24, 26, 34, 0.42);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    /* 参考 CodexBar / Shadowrocket 的 macOS 原生半透明毛玻璃 Popover */
+    .glass-popover {
+      background: rgba(26, 28, 36, 0.48);
+      backdrop-filter: blur(40px) saturate(190%);
+      -webkit-backdrop-filter: blur(40px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      box-shadow:
+        0 24px 64px rgba(0, 0, 0, 0.42),
+        0 1px 0 rgba(255, 255, 255, 0.18) inset,
+        0 0 0 0.5px rgba(0, 0, 0, 0.35);
+    }
+    .popover-enter {
+      animation: popIn 0.16s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+      transform-origin: top right;
+    }
+    @keyframes popIn {
+      from { opacity: 0; transform: translateY(-6px) scale(0.97); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+    .timeline-scroll::-webkit-scrollbar {
+      height: 3px;
+    }
+    .timeline-scroll::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .timeline-scroll::-webkit-scrollbar-thumb {
+      background: rgba(255, 255, 255, 0.18);
+      border-radius: 9999px;
+    }
+    .timeline-scroll::-webkit-scrollbar-thumb:hover {
+      background: rgba(255, 255, 255, 0.32);
+    }
+  </style>
+</head>
+<body class="select-none">
+  <!-- 模拟 macOS 顶部菜单栏 -->
+  <header class="glass-bar h-8 px-4 flex items-center justify-between text-[12px] text-zinc-100 sticky top-0 z-50">
+    <div class="flex items-center gap-4">
+      <span class="font-semibold tracking-tight"></span>
+      <span class="font-semibold">AgentCalendar</span>
+    </div>
+
+    <div class="flex items-center gap-3">
+      <!-- 菜单栏触发按钮 -->
+      <button
+        id="menuTrigger"
+        class="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-white/12 hover:bg-white/20 transition cursor-pointer"
+        title="点击展开/收起 AgentCalendar"
+      >
+        <svg class="w-4 h-3.5 text-zinc-100" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <rect x="2" y="2" width="12" height="3.2" rx="1.6" />
+          <rect x="7" y="8.4" width="12" height="3.2" rx="1.6" />
+          <rect x="4" y="14.8" width="12" height="3.2" rx="1.6" />
+          <line x1="15" y1="0.8" x2="15" y2="19.2" stroke-width="1.6" />
+        </svg>
+      </button>
+      <span class="text-zinc-200 font-mono text-[11px]" id="menuClockLabel">周五 03:29</span>
+    </div>
+  </header>
+
+  <!-- 极简半透明毛玻璃 Popover 悬浮窗口 -->
+  <main class="max-w-[1400px] mx-auto px-4 mt-2 flex justify-end">
+    <div id="popover" class="popover-enter glass-popover w-full max-w-[392px] rounded-2xl px-4 pt-4 pb-1.5">
+      <!-- 头部：轻量标题 + 刷新图标按钮 -->
+      <div class="flex items-center justify-between mb-3.5">
+        <div class="flex items-center gap-2">
+          <svg class="w-4 h-3.5 text-zinc-100" viewBox="0 0 24 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <rect x="2" y="2" width="12" height="3.2" rx="1.6" />
+            <rect x="7" y="8.4" width="12" height="3.2" rx="1.6" />
+            <rect x="4" y="14.8" width="12" height="3.2" rx="1.6" />
+            <line x1="15" y1="0.8" x2="15" y2="19.2" stroke-width="1.6" />
+          </svg>
+          <span class="text-[13px] font-semibold tracking-tight text-white">AgentCalendar</span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <span id="popoverNowLabel" class="text-[10.5px] text-zinc-200/80 font-mono whitespace-nowrap">12/18 周五 03:29</span>
+          <button
+            id="refreshBtn"
+            class="w-6 h-6 rounded-md hover:bg-white/15 text-zinc-200/80 hover:text-white flex items-center justify-center transition cursor-pointer"
+            title="刷新额度"
+          >
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+              <polyline points="21 3 21 9 15 9" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- 时间轴区域 -->
+      <section class="pb-3.5 border-b border-white/[0.12]">
+        <div class="flex items-center justify-between mb-2.5">
+          <div class="inline-flex items-center p-0.5 rounded-lg bg-white/[0.09]">
+            <button id="mode24h" class="px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer">
+              24h
+            </button>
+            <button id="mode7d" class="px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer">
+              7d
+            </button>
+          </div>
+
+          <button
+            id="backToNowBtn"
+            class="hidden px-1.5 py-0.5 rounded text-[9.5px] font-medium text-emerald-200 bg-emerald-400/20 hover:bg-emerald-400/30 transition cursor-pointer whitespace-nowrap"
+            title="平滑滚动回到当前时间线"
+          >
+            回到当前 →
+          </button>
+        </div>
+
+        <div class="flex">
+          <div id="timelineLabels" class="w-11 shrink-0 pr-1.5 pt-4 space-y-2.5"></div>
+          <div id="timelineScroll" class="timeline-scroll flex-1 overflow-x-auto pb-1.5 cursor-grab active:cursor-grabbing">
+            <div id="timelineTrack" class="relative">
+              <div id="timelineTicks" class="relative h-4 text-[9px] font-mono text-zinc-300/70"></div>
+              <div class="relative space-y-2.5">
+                <div id="nowLine" class="pointer-events-none absolute -top-0.5 bottom-0 w-[1.5px] bg-emerald-400 z-20">
+                  <div class="w-1.5 h-1.5 rounded-full bg-emerald-400 -ml-[2.25px]"></div>
+                </div>
+                <div id="timelineLanes" class="space-y-2.5"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 模型列表 -->
+      <section id="modelCards" class="divide-y divide-white/[0.10]"></section>
+    </div>
+  </main>
+
+  <script>
+    const colorScale = {
+      claude: ["#fbbf24", "#f59e0b", "#d97706", "#b45309", "#92400e"],
+      codex:  ["#34d399", "#10b981", "#059669", "#047857", "#065f46"],
+      agy:    ["#38bdf8", "#0ea5e9", "#0284c7", "#0369a1", "#075985"]
+    };
+
+    function getDensityColor(agentId, effectiveDensityPct) {
+      const palette = colorScale[agentId] || colorScale.agy;
+      if (effectiveDensityPct <= 0)  return "rgba(255,255,255,0.10)";
+      if (effectiveDensityPct < 25)  return palette[0];
+      if (effectiveDensityPct < 50)  return palette[1];
+      if (effectiveDensityPct < 70)  return palette[2];
+      if (effectiveDensityPct < 85)  return palette[3];
+      return palette[4];
+    }
+
+    function getLabelTextClass(effectiveDensityPct) {
+      return effectiveDensityPct >= 50 ? "text-white" : "text-zinc-950";
+    }
+
+    function computeCycleDensity(cycle, nowPos) {
+      if (cycle.used <= 0) {
+        return { densityPct: 0, rateRatio: 0, elapsedRatio: 0 };
+      }
+      const duration = Math.max(0.01, cycle.end - cycle.start);
+      if (cycle.isCurrent) {
+        const elapsed = Math.max(0, Math.min(duration, nowPos - cycle.start));
+        const elapsedRatio = Math.max(0.05, elapsed / duration);
+        const rateRatio = (cycle.used / 100) / elapsedRatio;
+        return {
+          densityPct: Math.min(100, rateRatio * 100),
+          rateRatio,
+          elapsedRatio
+        };
+      }
+      return {
+        densityPct: cycle.used,
+        rateRatio: cycle.used / 100,
+        elapsedRatio: 1
+      };
+    }
+
+    const agents = [
+      {
+        id: "claude",
+        name: "Claude Code",
+        short: "Claude",
+        dotColor: "#f59e0b",
+        badge: "偏高",
+        badgeClass: "text-amber-300",
+        updatedAt: "03:28:52",
+        h5: {
+          used: 78,
+          pace: 66,
+          resetIn: "1h 12m",
+          cycles: [
+            { start: 0, end: 5, used: 45, reset: "前日 00:50" },
+            { start: 5.2, end: 10.2, used: 68, reset: "前日 05:50" },
+            { start: 10.4, end: 15.4, used: 31, reset: "昨日 10:50" },
+            { start: 15.6, end: 20.6, used: 89, reset: "昨日 15:50" },
+            { start: 20.8, end: 25.8, used: 92, reset: "昨日 20:50" },
+            { start: 26, end: 31.2, used: 78, reset: "04:41", isCurrent: true },
+            { start: 31.4, end: 36.4, used: 0, reset: "09:41" }
+          ]
+        },
+        d7: {
+          used: 62,
+          pace: 70,
+          resetIn: "2d 4h",
+          cycles: [
+            { start: 0, end: 6.9, used: 54, reset: "11/29" },
+            { start: 7, end: 13.9, used: 79, reset: "12/06" },
+            { start: 14, end: 20.9, used: 88, reset: "12/13" },
+            { start: 21, end: 30, used: 62, reset: "12/20", isCurrent: true },
+            { start: 30.1, end: 37, used: 0, reset: "12/27" }
+          ]
+        }
+      },
+      {
+        id: "codex",
+        name: "Codex",
+        short: "Codex",
+        dotColor: "#10b981",
+        badge: "充裕",
+        badgeClass: "text-emerald-300",
+        updatedAt: "03:27:18",
+        h5: {
+          used: 24,
+          pace: 35,
+          resetIn: "3h 40m",
+          cycles: [
+            { start: 1.5, end: 6.5, used: 38, reset: "前日 02:20" },
+            { start: 6.7, end: 11.7, used: 72, reset: "昨日 07:20" },
+            { start: 11.9, end: 16.9, used: 19, reset: "昨日 12:20" },
+            { start: 17.1, end: 22.1, used: 64, reset: "昨日 17:20" },
+            { start: 22.3, end: 27.3, used: 56, reset: "00:22" },
+            { start: 27.5, end: 33.6, used: 24, reset: "07:09", isCurrent: true },
+            { start: 33.8, end: 38.8, used: 0, reset: "12:09" }
+          ]
+        },
+        d7: {
+          used: 31,
+          pace: 52,
+          resetIn: "3d 10h",
+          cycles: [
+            { start: 1, end: 7.9, used: 42, reset: "11/30" },
+            { start: 8, end: 14.9, used: 61, reset: "12/07" },
+            { start: 15, end: 21.9, used: 68, reset: "12/14" },
+            { start: 22, end: 31.4, used: 31, reset: "12/21", isCurrent: true },
+            { start: 31.5, end: 38.4, used: 0, reset: "12/28" }
+          ]
+        }
+      },
+      {
+        id: "agy",
+        name: "Antigravity (agy)",
+        short: "agy",
+        dotColor: "#38bdf8",
+        badge: "优先用",
+        badgeClass: "text-sky-300",
+        updatedAt: "03:29:01",
+        h5: {
+          used: 18,
+          pace: 26,
+          resetIn: "4h 05m",
+          cycles: [
+            { start: 2, end: 7, used: 27, reset: "前日 02:50" },
+            { start: 7.2, end: 12.2, used: 49, reset: "昨日 07:50" },
+            { start: 12.4, end: 17.4, used: 81, reset: "昨日 12:50" },
+            { start: 17.6, end: 22.6, used: 35, reset: "昨日 17:50" },
+            { start: 22.8, end: 27.8, used: 41, reset: "00:47" },
+            { start: 28, end: 34.1, used: 18, reset: "07:34", isCurrent: true },
+            { start: 34.3, end: 39.3, used: 0, reset: "12:34" }
+          ]
+        },
+        d7: {
+          used: 22,
+          pace: 64,
+          resetIn: "1d 14h",
+          cycles: [
+            { start: 0.5, end: 7.4, used: 36, reset: "11/28" },
+            { start: 7.5, end: 14.4, used: 52, reset: "12/05" },
+            { start: 14.5, end: 21.4, used: 74, reset: "12/12" },
+            { start: 21.5, end: 29.4, used: 22, reset: "12/19", isCurrent: true },
+            { start: 29.5, end: 36.4, used: 0, reset: "12/26" }
+          ]
+        }
+      }
+    ];
+
+    let viewMode = "7d";
+    let currentNowX = 0;
+
+    function pad(n) {
+      return String(n).padStart(2, "0");
+    }
+
+    function formatTime(d) {
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    }
+
+    function updateClocks() {
+      const now = new Date();
+      const weekdays = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+      const dateStr = `${pad(now.getMonth() + 1)}/${pad(now.getDate())}`;
+      const timeStr = `${pad(now.getHours())}:${pad(now.getMinutes())}`;
+      document.getElementById("menuClockLabel").textContent = `${weekdays[now.getDay()]} ${timeStr}`;
+      document.getElementById("popoverNowLabel").textContent = `${dateStr} ${weekdays[now.getDay()]} ${timeStr}`;
+    }
+
+    function renderModeButtons() {
+      const btn24 = document.getElementById("mode24h");
+      const btn7d = document.getElementById("mode7d");
+      const activeCls = "bg-white/20 text-white shadow-sm";
+      const idleCls = "text-zinc-200/70 hover:text-white";
+      btn24.className = `px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer ${viewMode === "24h" ? activeCls : idleCls}`;
+      btn7d.className = `px-2 py-0.5 rounded-md text-[10px] font-medium transition cursor-pointer ${viewMode === "7d" ? activeCls : idleCls}`;
+    }
+
+    function getTimelineConfig() {
+      const now = new Date();
+      if (viewMode === "24h") {
+        const totalUnits = 40;
+        const nowUnit = 30;
+        const pxPerUnit = 25;
+        const hourFraction = now.getMinutes() / 60;
+        const nowPos = nowUnit + hourFraction;
+        const ticks = [];
+        for (let i = 0; i <= totalUnits; i += 2) {
+          const d = new Date(now.getTime() + (i - nowUnit) * 3600 * 1000);
+          ticks.push({
+            label: `${pad(d.getHours())}:00`,
+            pct: (i / totalUnits) * 100,
+            isNow: i === nowUnit
+          });
+        }
+        return { totalUnits, nowUnit, nowPos, trackWidth: totalUnits * pxPerUnit, ticks };
+      } else {
+        const totalUnits = 40;
+        const nowUnit = 28;
+        const pxPerUnit = 25;
+        const dayFraction = (now.getHours() + now.getMinutes() / 60) / 24;
+        const nowPos = nowUnit + dayFraction;
+        const ticks = [];
+        for (let i = 0; i < totalUnits; i += 1) {
+          const d = new Date(now.getTime() + (i - nowUnit) * 86400 * 1000);
+          ticks.push({
+            label: `${d.getDate()}`,
+            pct: ((i + 0.5) / totalUnits) * 100,
+            isNow: i === nowUnit
+          });
+        }
+        return { totalUnits, nowUnit, nowPos, trackWidth: totalUnits * pxPerUnit, ticks };
+      }
+    }
+
+    function updateBackToNowVisibility() {
+      const scroller = document.getElementById("timelineScroll");
+      const btn = document.getElementById("backToNowBtn");
+      if (!scroller || !btn) return;
+      const viewLeft = scroller.scrollLeft;
+      const viewRight = viewLeft + scroller.clientWidth;
+      const outLeft = currentNowX < viewLeft + 18;
+      const outRight = currentNowX > viewRight - 18;
+      if (outLeft) {
+        btn.textContent = "← 回到当前";
+        btn.classList.remove("hidden");
+      } else if (outRight) {
+        btn.textContent = "回到当前 →";
+        btn.classList.remove("hidden");
+      } else {
+        btn.classList.add("hidden");
+      }
+    }
+
+    function scrollToNow(smooth = false) {
+      const scroller = document.getElementById("timelineScroll");
+      if (!scroller) return;
+      const target = Math.max(0, currentNowX - scroller.clientWidth * 0.65);
+      scroller.scrollTo({ left: target, behavior: smooth ? "smooth" : "auto" });
+      if (!smooth) updateBackToNowVisibility();
+    }
+
+    function render(resetScroll = true) {
+      renderModeButtons();
+
+      const { totalUnits, nowPos, trackWidth, ticks } = getTimelineConfig();
+      const nowPct = (nowPos / totalUnits) * 100;
+      currentNowX = trackWidth * (nowPct / 100);
+
+      const track = document.getElementById("timelineTrack");
+      track.style.width = `${trackWidth}px`;
+
+      document.getElementById("timelineLabels").innerHTML = agents.map(a => `
+        <div class="h-3.5 flex items-center text-[10px] font-medium text-zinc-200/80 truncate">${a.short}</div>
+      `).join("");
+
+      document.getElementById("timelineTicks").innerHTML = ticks.map(t => `
+        <span
+          class="absolute -translate-x-1/2 whitespace-nowrap ${t.isNow ? "text-emerald-300 font-semibold" : "text-zinc-300/60"}"
+          style="left: ${t.pct}%;"
+        >${t.label}</span>
+      `).join("");
+      document.getElementById("nowLine").style.left = `${nowPct}%`;
+
+      document.getElementById("timelineLanes").innerHTML = agents.map(a => {
+        const w = viewMode === "24h" ? a.h5 : a.d7;
+        const blocks = w.cycles.map(c => {
+          const leftPct = (c.start / totalUnits) * 100;
+          const widthPct = ((c.end - c.start) / totalUnits) * 100;
+          const { densityPct, rateRatio } = computeCycleDensity(c, nowPos);
+          const fillBg = getDensityColor(a.id, densityPct);
+          const insideTail = c.used >= 18;
+          const textCls = getLabelTextClass(densityPct);
+          const densityNote = c.isCurrent
+            ? `当前消耗密度 ${(rateRatio * 100).toFixed(0)}% (${rateRatio.toFixed(2)}x)`
+            : `周期密度 ${c.used}%`;
+          return `
+            <div
+              title="${a.name} · 已用 ${c.used}% · ${densityNote} · 重置 ${c.reset}"
+              class="absolute top-0 bottom-0 rounded-full bg-white/[0.10] overflow-hidden flex items-center"
+              style="left:${leftPct}%; width:${widthPct}%;"
+            >
+              <div
+                class="relative h-full rounded-full transition-all flex items-center justify-end"
+                style="width:${c.used}%; background:${fillBg};"
+              >
+                ${c.used > 0 ? `
+                  <span class="font-mono text-[8.5px] leading-none font-semibold whitespace-nowrap ${insideTail ? `pr-1 ${textCls}` : "translate-x-full pl-1 text-zinc-100"}">
+                    ${c.used}%
+                  </span>
+                ` : ""}
+              </div>
+            </div>
+          `;
+        }).join("");
+
+        return `<div class="relative h-3.5 rounded-full bg-white/[0.04]">${blocks}</div>`;
+      }).join("");
+
+      document.getElementById("modelCards").innerHTML = agents.map(a => `
+        <div class="py-3">
+          <div class="flex items-center justify-between mb-2">
+            <div class="flex items-center gap-2">
+              <span class="w-1.5 h-1.5 rounded-full" style="background:${a.dotColor}"></span>
+              <span class="text-[12px] font-medium text-white">${a.name}</span>
+              <span class="text-[10px] ${a.badgeClass}">${a.badge}</span>
+            </div>
+            <span class="text-[9.5px] font-mono text-zinc-300/60">${a.updatedAt}</span>
+          </div>
+
+          <div class="space-y-1.5 pl-3.5">
+            <!-- 5h -->
+            <div class="flex items-center gap-2.5">
+              <span class="w-5 text-[9.5px] font-mono text-zinc-300/70 shrink-0">5h</span>
+              <div class="relative flex-1 h-1.5 rounded-full bg-white/[0.12]">
+                <div class="h-full rounded-full transition-all" style="width:${a.h5.used}%; background:${getDensityColor(a.id, a.h5.used)}"></div>
+                <div
+                  class="group absolute -top-1.5 -bottom-1.5 w-2.5 -translate-x-1/2 flex items-center justify-center cursor-default z-10"
+                  style="left: ${a.h5.pace}%;"
+                >
+                  <span class="w-[1.5px] h-2.5 rounded-full bg-white"></span>
+                  <span class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-md bg-zinc-900/90 border border-white/20 text-[9.5px] font-mono text-zinc-100 shadow-lg backdrop-blur-md">
+                    平稳平均基准点${a.h5.pace}%
+                  </span>
+                </div>
+              </div>
+              <span class="w-20 text-right text-[9.5px] font-mono text-zinc-200/75 shrink-0">
+                <span class="text-white">${a.h5.used}%</span> · ${a.h5.resetIn}
+              </span>
+            </div>
+
+            <!-- 7d -->
+            <div class="flex items-center gap-2.5">
+              <span class="w-5 text-[9.5px] font-mono text-zinc-300/70 shrink-0">7d</span>
+              <div class="relative flex-1 h-1.5 rounded-full bg-white/[0.12]">
+                <div class="h-full rounded-full transition-all" style="width:${a.d7.used}%; background:${getDensityColor(a.id, a.d7.used)}"></div>
+                <div
+                  class="group absolute -top-1.5 -bottom-1.5 w-2.5 -translate-x-1/2 flex items-center justify-center cursor-default z-10"
+                  style="left: ${a.d7.pace}%;"
+                >
+                  <span class="w-[1.5px] h-2.5 rounded-full bg-white"></span>
+                  <span class="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute bottom-full mb-1.5 left-1/2 -translate-x-1/2 whitespace-nowrap px-2 py-0.5 rounded-md bg-zinc-900/90 border border-white/20 text-[9.5px] font-mono text-zinc-100 shadow-lg backdrop-blur-md">
+                    平稳平均基准点${a.d7.pace}%
+                  </span>
+                </div>
+              </div>
+              <span class="w-20 text-right text-[9.5px] font-mono text-zinc-200/75 shrink-0">
+                <span class="text-white">${a.d7.used}%</span> · ${a.d7.resetIn}
+              </span>
+            </div>
+          </div>
+        </div>
+      `).join("");
+
+      if (resetScroll) {
+        scrollToNow(false);
+      } else {
+        updateBackToNowVisibility();
+      }
+    }
+
+    const scroller = document.getElementById("timelineScroll");
+    scroller.addEventListener("scroll", updateBackToNowVisibility);
+    document.getElementById("backToNowBtn").addEventListener("click", () => scrollToNow(true));
+
+    let isDown = false;
+    let startX = 0;
+    let scrollStart = 0;
+    scroller.addEventListener("mousedown", (e) => {
+      isDown = true;
+      startX = e.pageX - scroller.offsetLeft;
+      scrollStart = scroller.scrollLeft;
+    });
+    window.addEventListener("mouseup", () => { isDown = false; });
+    scroller.addEventListener("mousemove", (e) => {
+      if (!isDown) return;
+      e.preventDefault();
+      const x = e.pageX - scroller.offsetLeft;
+      scroller.scrollLeft = scrollStart - (x - startX);
+    });
+
+    document.getElementById("mode24h").addEventListener("click", () => {
+      viewMode = "24h";
+      render(true);
+    });
+    document.getElementById("mode7d").addEventListener("click", () => {
+      viewMode = "7d";
+      render(true);
+    });
+
+    const popover = document.getElementById("popover");
+    document.getElementById("menuTrigger").addEventListener("click", () => {
+      popover.classList.toggle("hidden");
+    });
+
+    document.getElementById("refreshBtn").addEventListener("click", (e) => {
+      e.stopPropagation();
+      const now = new Date();
+      agents.forEach((a, idx) => {
+        const delta = Math.random() > 0.5 ? 2 : -2;
+        a.h5.used = Math.min(99, Math.max(5, a.h5.used + delta));
+        const curCycle = a.h5.cycles.find(c => c.isCurrent);
+        if (curCycle) curCycle.used = a.h5.used;
+        const modelTime = new Date(now.getTime() - idx * 3000);
+        a.updatedAt = formatTime(modelTime);
+      });
+      render(false);
+    });
+
+    updateClocks();
+    setInterval(updateClocks, 15000);
+    render(true);
+  </script>
+</body>
+</html>

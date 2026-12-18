@@ -1,0 +1,10 @@
+{
+  "role": "all-in-one",
+  "machine_id": "macbook-main",
+  "hub_bind_host": "127.0.0.1",
+  "hub_port": 18920,
+  "hub_report_token": "",
+  "poll_interval_seconds": 120,
+  "offline_threshold_seconds": 300,
+  "enabled_adapters": ["claude", "codex", "agy"]
+}

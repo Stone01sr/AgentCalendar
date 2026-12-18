@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.agentcalendar.collector</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/local/bin/AgentCalendar</string>
+    <string>--role</string>
+    <string>collector</string>
+    <string>--config</string>
+    <string>/Users/YOUR_USER/.config/agent-calendar/config.json</string>
+  </array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>HUB_REPORT_TOKEN</key>
+    <string>replace-with-your-shared-secret</string>
+  </dict>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>KeepAlive</key>
+  <true/>
+  <key>StandardOutPath</key>
+  <string>/tmp/agentcalendar-collector.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>/tmp/agentcalendar-collector.err.log</string>
+</dict>
+</plist>

@@ -1,0 +1,31 @@
+# SwiftPM & Xcode
+.build/
+.swiftpm/
+DerivedData/
+*.xcodeproj
+*.xcworkspace
+Package.resolved
+
+# Packaged App & Release Artifacts
+dist/
+*.app/
+*.dmg
+*.zip
+
+# macOS & Editor
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*~
+
+# Local Configs, Databases & Logs
+.env
+.env.*
+config/config.json
+config/*.local.json
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.log
