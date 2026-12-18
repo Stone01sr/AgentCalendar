@@ -125,6 +125,10 @@ final class QuotaViewModel {
         response?.accounts ?? []
     }
 
+    var topWeeklyBars: [QuotaAggregator.WeeklyUsageBarItem] {
+        QuotaAggregator.topWeeklyUsageItems(from: accounts, limit: 3)
+    }
+
     var machines: [MachineRecord] {
         response?.machines ?? []
     }

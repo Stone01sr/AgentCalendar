@@ -135,4 +135,50 @@ struct QuotaAggregatorTests {
         #expect(aggregated.accounts[0].badgeText == "离线")
         #expect(aggregated.accounts[0].window(.h5)?.usedPercent == 18)
     }
+
+    @Test("topWeeklyUsageItems picks top 3 accounts sorted by 7d usage descending")
+    func topWeeklyUsageSelection() throws {
+        let store = try SQLiteQuotaStore(databasePath: ":memory:")
+        let now = Date(timeIntervalSince1970: 1_760_000_000)
+        let reset = ISO8601Helper.format(now.addingTimeInterval(86400))
+
+        func makeReport(id: String, provider: Provider, label: String, d7: Double) -> QuotaReport {
+            QuotaReport(
+                machineId: "mac-a",
+                accountId: id,
+                accountLabel: label,
+                provider: provider,
+                plan: "Pro",
+                status: .ok,
+                errorMessage: nil,
+                windows: [QuotaWindow(windowType: .d7, used: d7, limit: 100, unit: .ratio, resetAt: reset)],
+                costUsdToday: 0,
+                fetchedAt: ISO8601Helper.formatFractional(now),
+                source: .localTokenApi
+            )
+        }
+
+        try store.ingest(reports: [
+            makeReport(id: "agy-3p", provider: .agy, label: "Antigravity · 3P", d7: 0),
+            makeReport(id: "agy-gemini", provider: .agy, label: "Antigravity · Gemini", d7: 34.9),
+            makeReport(id: "claude-main", provider: .claude, label: "Claude Code", d7: 91.4),
+            makeReport(id: "codex-main", provider: .codex, label: "Codex", d7: 37.0)
+        ], receivedAt: now)
+
+        let aggregated = try QuotaAggregator.aggregate(store: store, now: now)
+        let top3 = QuotaAggregator.topWeeklyUsageItems(from: aggregated.accounts, limit: 3)
+
+        #expect(top3.count == 3)
+        #expect(top3[0].accountId == "claude-main")
+        #expect(top3[0].usedPercent == 91.4)
+        #expect(abs(top3[0].fillFraction - 0.914) < 0.0001)
+
+        #expect(top3[1].accountId == "codex-main")
+        #expect(top3[1].usedPercent == 37.0)
+        #expect(abs(top3[1].fillFraction - 0.37) < 0.0001)
+
+        #expect(top3[2].accountId == "agy-gemini")
+        #expect(top3[2].usedPercent == 34.9)
+        #expect(abs(top3[2].fillFraction - 0.349) < 0.0001)
+    }
 }

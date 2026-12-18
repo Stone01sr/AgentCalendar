@@ -1,39 +1,82 @@
 import AppKit
 import SwiftUI
+import AgentCalendarCore
 
 struct MenuBarLabelView: View {
-    var body: some View {
-        Image(nsImage: Self.renderTemplateIcon())
-            .accessibilityLabel("AgentCalendar")
+    private let viewModel: QuotaViewModel?
+    private let staticItems: [QuotaAggregator.WeeklyUsageBarItem]
+
+    init(viewModel: QuotaViewModel) {
+        self.viewModel = viewModel
+        self.staticItems = []
     }
 
-    private static func renderTemplateIcon() -> NSImage {
-        let size = NSSize(width: 19, height: 16)
-        let image = NSImage(size: size, flipped: true) { bounds in
-            let sx = bounds.width / 24.0
-            let sy = bounds.height / 20.0
-            let scale = min(sx, sy)
+    init(items: [QuotaAggregator.WeeklyUsageBarItem] = []) {
+        self.viewModel = nil
+        self.staticItems = items
+    }
 
-            NSColor.labelColor.setStroke()
+    private var activeItems: [QuotaAggregator.WeeklyUsageBarItem] {
+        viewModel?.topWeeklyBars ?? staticItems
+    }
 
-            let bars: [NSRect] = [
-                NSRect(x: 2 * sx, y: 2 * sy, width: 12 * sx, height: 3.2 * sy),
-                NSRect(x: 7 * sx, y: 8.4 * sy, width: 12 * sx, height: 3.2 * sy),
-                NSRect(x: 4 * sx, y: 14.8 * sy, width: 12 * sx, height: 3.2 * sy)
+    private var accessibilitySummary: String {
+        let items = activeItems
+        guard !items.isEmpty else { return "AgentCalendar" }
+        let details = items.map { "\($0.shortLabel) \(Int($0.usedPercent.rounded()))%" }.joined(separator: ", ")
+        return "AgentCalendar: \(details)"
+    }
+
+    var body: some View {
+        let items = activeItems
+        Image(nsImage: Self.renderProgressBarsIcon(items: items))
+            .accessibilityLabel(accessibilitySummary)
+    }
+
+    private static func renderProgressBarsIcon(items: [QuotaAggregator.WeeklyUsageBarItem]) -> NSImage {
+        let size = NSSize(width: 22, height: 16)
+        let image = NSImage(size: size, flipped: true) { _ in
+            // 3 staggered horizontal capsule bars (equal width 15.5pt for fair visual comparison).
+            let barRects: [NSRect] = [
+                NSRect(x: 1.0, y: 1.2, width: 15.5, height: 3.6),
+                NSRect(x: 5.5, y: 6.2, width: 15.5, height: 3.6),
+                NSRect(x: 3.0, y: 11.2, width: 15.5, height: 3.6)
             ]
 
-            for rect in bars {
-                let path = NSBezierPath(roundedRect: rect, xRadius: 1.6 * scale, yRadius: 1.6 * scale)
-                path.lineWidth = 2.0 * scale
-                path.lineCapStyle = .round
-                path.stroke()
+            for (index, rect) in barRects.enumerated() {
+                let fraction = index < items.count ? items[index].fillFraction : 0.0
+                let radius = rect.height / 2.0
+                let capsule = NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
+
+                NSGraphicsContext.saveGraphicsState()
+                capsule.addClip()
+
+                // Subtle translucent track fill
+                NSColor.black.withAlphaComponent(0.14).setFill()
+                NSBezierPath(rect: rect).fill()
+
+                // Solid weekly usage fill from left edge
+                if fraction > 0 {
+                    let fillWidth = max(2.2, rect.width * fraction)
+                    let fillRect = NSRect(x: rect.minX, y: rect.minY, width: fillWidth, height: rect.height)
+                    NSColor.black.withAlphaComponent(1.0).setFill()
+                    NSBezierPath(rect: fillRect).fill()
+                }
+                NSGraphicsContext.restoreGraphicsState()
+
+                // Crisp capsule outline
+                capsule.lineWidth = 1.0
+                NSColor.black.withAlphaComponent(0.88).setStroke()
+                capsule.stroke()
             }
 
+            // Signature thin vertical NOW line across the staggered timeline bars
             let nowLine = NSBezierPath()
-            nowLine.move(to: NSPoint(x: 15 * sx, y: 0.8 * sy))
-            nowLine.line(to: NSPoint(x: 15 * sx, y: 19.2 * sy))
-            nowLine.lineWidth = 1.6 * scale
+            nowLine.move(to: NSPoint(x: 14.0, y: 0.6))
+            nowLine.line(to: NSPoint(x: 14.0, y: 15.4))
+            nowLine.lineWidth = 1.0
             nowLine.lineCapStyle = .round
+            NSColor.black.withAlphaComponent(0.75).setStroke()
             nowLine.stroke()
 
             return true

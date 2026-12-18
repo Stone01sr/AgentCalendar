@@ -5,9 +5,11 @@ import AgentCalendarCore
 struct PopoverRootView: View {
     @Bindable var viewModel: QuotaViewModel
     @State private var isHoveringRefresh = false
+    @State private var isHoveringQuit = false
+    @State private var showQuitConfirmation = false
 
     var body: some View {
-        ZStack {
+        ZStack(alignment: .topTrailing) {
             VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow)
                 .ignoresSafeArea()
             DesignTokens.popoverBg
@@ -32,12 +34,83 @@ struct PopoverRootView: View {
             .padding(.top, 16)
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
+
+            if showQuitConfirmation {
+                Color.black.opacity(0.001)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            showQuitConfirmation = false
+                        }
+                    }
+
+                quitConfirmationPopover
+                    .padding(.top, 44)
+                    .padding(.trailing, 14)
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                    .zIndex(20)
+            }
         }
         .frame(width: DesignTokens.popoverWidth)
         .preferredColorScheme(.dark)
         .onAppear {
             viewModel.refreshFromHubIfEmpty()
         }
+        .onDisappear {
+            showQuitConfirmation = false
+        }
+    }
+
+    private var quitConfirmationPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("确认退出 AgentCalendar？")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.white.opacity(0.92))
+
+            HStack(spacing: 6) {
+                Button {
+                    withAnimation(.easeOut(duration: 0.14)) {
+                        showQuitConfirmation = false
+                    }
+                } label: {
+                    Text("取消")
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color.white.opacity(0.12))
+                        )
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    NSApp.terminate(nil)
+                } label: {
+                    Text("确认退出")
+                        .font(.system(size: 10.5, weight: .semibold))
+                        .foregroundStyle(Color.white)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 4)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(Color(hex: 0xEF4444).opacity(0.88))
+                        )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(hex: 0x1B1E28).opacity(0.96))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+        )
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
     }
 
     private var headerSection: some View {
@@ -66,31 +139,53 @@ struct PopoverRootView: View {
                     .foregroundStyle(Color.white.opacity(0.80))
                     .lineLimit(1)
 
-                Button {
-                    viewModel.manualRefresh()
-                } label: {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11.5, weight: .medium))
-                        .foregroundStyle(isHoveringRefresh ? Color.white : Color.white.opacity(0.80))
-                        .rotationEffect(.degrees(viewModel.isRefreshing ? 360 : 0))
-                        .animation(
-                            viewModel.isRefreshing
-                                ? .linear(duration: 0.9).repeatForever(autoreverses: false)
-                                : .default,
-                            value: viewModel.isRefreshing
-                        )
-                        .frame(width: 24, height: 24)
-                        .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(isHoveringRefresh ? Color.white.opacity(0.15) : Color.clear)
-                        )
+                HStack(spacing: 4) {
+                    Button {
+                        viewModel.manualRefresh()
+                    } label: {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle(isHoveringRefresh ? Color.white : Color.white.opacity(0.80))
+                            .rotationEffect(.degrees(viewModel.isRefreshing ? 360 : 0))
+                            .animation(
+                                viewModel.isRefreshing
+                                    ? .linear(duration: 0.9).repeatForever(autoreverses: false)
+                                    : .default,
+                                value: viewModel.isRefreshing
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(isHoveringRefresh ? Color.white.opacity(0.15) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        isHoveringRefresh = hovering
+                    }
+                    .disabled(viewModel.isRefreshing)
+                    .help("刷新额度 (⌘R · 右键查看更多操作)")
+
+                    Button {
+                        withAnimation(.easeOut(duration: 0.15)) {
+                            showQuitConfirmation.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "power")
+                            .font(.system(size: 11.5, weight: .medium))
+                            .foregroundStyle((isHoveringQuit || showQuitConfirmation) ? Color(hex: 0xFCA5A5) : Color.white.opacity(0.65))
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill((isHoveringQuit || showQuitConfirmation) ? Color.white.opacity(0.15) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        isHoveringQuit = hovering
+                    }
+                    .help("退出 AgentCalendar (⌘Q)")
                 }
-                .buttonStyle(.plain)
-                .onHover { hovering in
-                    isHoveringRefresh = hovering
-                }
-                .disabled(viewModel.isRefreshing)
-                .help("刷新额度 (⌘R · 右键查看更多操作)")
             }
         }
         .contextMenu {
@@ -102,7 +197,9 @@ struct PopoverRootView: View {
             }
             Divider()
             Button("退出 AgentCalendar (⌘Q)") {
-                NSApp.terminate(nil)
+                withAnimation(.easeOut(duration: 0.15)) {
+                    showQuitConfirmation = true
+                }
             }
         }
     }
@@ -148,7 +245,11 @@ struct PopoverRootView: View {
                 .keyboardShortcut("r", modifiers: .command)
             Button("") { viewModel.exportICS() }
                 .keyboardShortcut("e", modifiers: .command)
-            Button("") { NSApp.terminate(nil) }
+            Button("") {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    showQuitConfirmation = true
+                }
+            }
                 .keyboardShortcut("q", modifiers: .command)
         }
         .frame(width: 0, height: 0)

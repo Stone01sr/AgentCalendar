@@ -86,7 +86,11 @@ struct AgentCalendarMenuBarApp: App {
                     .padding()
             }
         } label: {
-            MenuBarLabelView()
+            if let vm = AppRuntimeBootstrap.shared.viewModel {
+                MenuBarLabelView(viewModel: vm)
+            } else {
+                MenuBarLabelView(items: [])
+            }
         }
         .menuBarExtraStyle(.window)
     }

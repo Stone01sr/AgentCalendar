@@ -351,4 +351,52 @@ public enum QuotaAggregator {
         let d7 = card.window(.d7)?.usedPercent ?? card.window(.monthly)?.usedPercent ?? 50
         return h5 * 0.65 + d7 * 0.35
     }
+
+    public struct WeeklyUsageBarItem: Sendable, Equatable {
+        public let accountId: String
+        public let shortLabel: String
+        public let provider: Provider
+        public let usedPercent: Double
+
+        public init(accountId: String, shortLabel: String, provider: Provider, usedPercent: Double) {
+            self.accountId = accountId
+            self.shortLabel = shortLabel
+            self.provider = provider
+            self.usedPercent = min(100, max(0, usedPercent))
+        }
+
+        public var fillFraction: Double {
+            min(1.0, max(0.0, usedPercent / 100.0))
+        }
+    }
+
+    /// Selects the top `limit` accounts ordered by weekly (`7d`) usage percentage descending.
+    public static func topWeeklyUsageItems(
+        from accounts: [AggregatedAccountCard],
+        limit: Int = 3
+    ) -> [WeeklyUsageBarItem] {
+        guard limit > 0 else { return [] }
+        let items = accounts.map { card -> WeeklyUsageBarItem in
+            let weeklyPct = card.window(.d7)?.usedPercent
+                ?? card.window(.monthly)?.usedPercent
+                ?? card.window(.h5)?.usedPercent
+                ?? 0
+            return WeeklyUsageBarItem(
+                accountId: card.accountId,
+                shortLabel: card.shortLabel,
+                provider: card.provider,
+                usedPercent: weeklyPct
+            )
+        }
+        let sorted = items.sorted { lhs, rhs in
+            if lhs.usedPercent != rhs.usedPercent {
+                return lhs.usedPercent > rhs.usedPercent
+            }
+            if lhs.provider.sortOrder != rhs.provider.sortOrder {
+                return lhs.provider.sortOrder < rhs.provider.sortOrder
+            }
+            return lhs.accountId < rhs.accountId
+        }
+        return Array(sorted.prefix(limit))
+    }
 }

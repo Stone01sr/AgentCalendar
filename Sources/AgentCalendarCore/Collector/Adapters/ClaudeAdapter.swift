@@ -1,5 +1,4 @@
 import Foundation
-import Security
 
 /// Real quota collector for **Claude Code / Anthropic** (`source: .localTokenApi`,
 /// with `~/.claude/usage-cache.json` local fallback).
@@ -93,7 +92,7 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
 
     public func collect(machineId: String, now: Date) async throws -> [QuotaReport] {
         let hadCachedBefore = lock.withLock { cachedCredentials != nil }
-        let credentials = loadLocalCredentials(forceReload: false)
+        let credentials = await loadLocalCredentials(forceReload: false)
         let plan = AdapterUtilities.capitalizePlan(credentials?.subscriptionType ?? "Pro")
         let accountId = deriveAccountId(plan: plan)
 
@@ -136,7 +135,7 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
                 // If token came from in-memory cache, reload once in case Claude CLI refreshed it.
                 if hadCachedBefore {
                     lock.withLock { cachedCredentials = nil }
-                    if let refreshed = loadLocalCredentials(forceReload: true),
+                    if let refreshed = await loadLocalCredentials(forceReload: true),
                        refreshed.accessToken != creds.accessToken {
                         do {
                             let refreshedPlan = AdapterUtilities.capitalizePlan(refreshed.subscriptionType ?? plan)
@@ -310,7 +309,7 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
 
     // MARK: - Local Credential Discovery & Cache Fallbacks
 
-    private func loadLocalCredentials(forceReload: Bool = false) -> LocalCredentials? {
+    private func loadLocalCredentials(forceReload: Bool = false) async -> LocalCredentials? {
         if !forceReload, let cached = lock.withLock({ cachedCredentials }) {
             return cached
         }
@@ -330,34 +329,27 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
             return nil
         }
 
-        if let keychainData = readClaudeKeychainViaSecurityFramework(),
-           let parsed = parseCredentialsJSON(keychainData) {
-            lock.withLock { cachedCredentials = parsed }
-            return parsed
-        }
-
-        return nil
-    }
-
-    private func readClaudeKeychainViaSecurityFramework() -> Data? {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: "Claude Code-credentials",
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-
-        var item: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &item)
-        if status == errSecSuccess, let data = item as? Data {
-            return data
-        }
-
-        if status != errSecItemNotFound {
-            lock.withLock {
-                keychainDenied = true
+        // Read via Apple-signed `/usr/bin/security` instead of direct `SecItemCopyMatching`
+        // to match Claude Code's `apple-tool:` partition ACL and avoid macOS double prompts.
+        if let cliOutput = try? await AdapterUtilities.runProcess(
+            executablePath: "/usr/bin/security",
+            arguments: ["find-generic-password", "-s", "Claude Code-credentials", "-w"],
+            timeoutSeconds: 4
+        ) {
+            if cliOutput.exitCode == 0 {
+                let trimmed = cliOutput.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                if let data = trimmed.data(using: .utf8),
+                   let parsed = parseCredentialsJSON(data) {
+                    lock.withLock { cachedCredentials = parsed }
+                    return parsed
+                }
+            } else if cliOutput.exitCode != 44 {
+                // Exit code 44 is errSecItemNotFound; any other failure (e.g. denied/interaction not allowed)
+                // stops further Keychain queries in this session.
+                lock.withLock { keychainDenied = true }
             }
         }
+
         return nil
     }
 
