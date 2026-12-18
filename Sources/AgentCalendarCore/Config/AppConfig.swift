@@ -249,4 +249,17 @@ public struct AppConfig: Codable, Sendable, Equatable {
         if path == ":memory:" { return path }
         return NSString(string: path).expandingTildeInPath
     }
+
+    public func save(to path: String = AppConfig.defaultConfigFilePath) throws {
+        let expanded = Self.expandTilde(path)
+        let url = URL(fileURLWithPath: expanded)
+        let dir = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        let data = try encoder.encode(self)
+        try data.write(to: url, options: .atomic)
+        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: expanded)
+    }
 }

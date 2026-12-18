@@ -61,6 +61,39 @@ final class AppRuntimeBootstrap {
         collector?.stop()
         hubServer?.stop()
     }
+
+    @discardableResult
+    func setHubSharing(enabled: Bool) async throws -> AppConfig {
+        guard let store else {
+            throw NSError(domain: "AgentCalendar", code: 1, userInfo: [NSLocalizedDescriptionKey: "Hub 存储尚未初始化"])
+        }
+
+        let updatedConfig = enabled
+            ? try MultiMacManager.enableHubSharing(currentConfig: config)
+            : try MultiMacManager.disableHubSharing(currentConfig: config)
+        self.config = updatedConfig
+
+        collector?.stop()
+        hubServer?.stop()
+
+        // Allow kernel brief time to release bound port before re-binding.
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        let newHub = HubHTTPServer(store: store, config: updatedConfig)
+        let newCollector = CollectorScheduler(config: updatedConfig)
+        newHub.setRefreshHandler { [weak newCollector] in
+            await newCollector?.triggerNow()
+        }
+
+        _ = try await newHub.start()
+        self.hubServer = newHub
+        self.collector = newCollector
+
+        newCollector.start()
+        viewModel?.reconfigure(config: updatedConfig, localCollector: newCollector)
+        print("[AgentCalendar] Rebound Hub on http://\(updatedConfig.hubBindHost):\(updatedConfig.hubPort)")
+        return updatedConfig
+    }
 }
 
 @MainActor

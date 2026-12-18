@@ -4,8 +4,10 @@ import AgentCalendarCore
 
 struct PopoverRootView: View {
     @Bindable var viewModel: QuotaViewModel
+    @State private var isHoveringMultiMac = false
     @State private var isHoveringRefresh = false
     @State private var isHoveringQuit = false
+    @State private var showMultiMacPanel = false
     @State private var showQuitConfirmation = false
 
     var body: some View {
@@ -35,15 +37,26 @@ struct PopoverRootView: View {
             .padding(.horizontal, 16)
             .padding(.bottom, 6)
 
-            if showQuitConfirmation {
+            if showQuitConfirmation || showMultiMacPanel {
                 Color.black.opacity(0.001)
                     .contentShape(Rectangle())
                     .onTapGesture {
                         withAnimation(.easeOut(duration: 0.14)) {
                             showQuitConfirmation = false
+                            showMultiMacPanel = false
                         }
                     }
+            }
 
+            if showMultiMacPanel {
+                multiMacPopover
+                    .padding(.top, 44)
+                    .padding(.trailing, 14)
+                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                    .zIndex(19)
+            }
+
+            if showQuitConfirmation {
                 quitConfirmationPopover
                     .padding(.top, 44)
                     .padding(.trailing, 14)
@@ -58,7 +71,110 @@ struct PopoverRootView: View {
         }
         .onDisappear {
             showQuitConfirmation = false
+            showMultiMacPanel = false
         }
+    }
+
+    private var multiMacPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("多台 Mac 汇总")
+                    .font(.system(size: 11.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.95))
+
+                Spacer()
+
+                Toggle("", isOn: Binding(
+                    get: { viewModel.isSharingEnabled },
+                    set: { newValue in viewModel.toggleSharing(newValue) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.mini)
+                .labelsHidden()
+                .disabled(viewModel.isTogglingSharing)
+            }
+
+            if let err = viewModel.sharingErrorMessage {
+                Text(err)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color(hex: 0xFCA5A5))
+            }
+
+            if viewModel.isSharingEnabled {
+                if viewModel.detectedAddresses.count > 1 {
+                    HStack(spacing: 4) {
+                        ForEach(viewModel.detectedAddresses) { addr in
+                            let selected = viewModel.selectedAddressIP == addr.ip
+                            Button {
+                                viewModel.selectedAddressIP = addr.ip
+                            } label: {
+                                Text("\(addr.label) · \(addr.ip)")
+                                    .font(.system(size: 9.5, design: .monospaced))
+                                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.70))
+                                    .padding(.horizontal, 6)
+                                    .padding(.vertical, 3)
+                                    .background(
+                                        RoundedRectangle(cornerRadius: 5, style: .continuous)
+                                            .fill(selected ? Color.white.opacity(0.18) : Color.white.opacity(0.06))
+                                    )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                Text(viewModel.currentJoinCommand)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.82))
+                    .lineLimit(2)
+                    .truncationMode(.middle)
+                    .padding(7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(Color.black.opacity(0.32))
+                    )
+
+                HStack {
+                    Text("在另一台 Mac 终端粘贴运行即可")
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.white.opacity(0.60))
+
+                    Spacer()
+
+                    Button {
+                        viewModel.copyJoinCommand()
+                    } label: {
+                        Text(viewModel.copiedJoinCommand ? "✓ 已复制" : "复制加入命令")
+                            .font(.system(size: 10, weight: .medium))
+                            .foregroundStyle(viewModel.copiedJoinCommand ? Color(hex: 0x09090B) : Color.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill(viewModel.copiedJoinCommand ? DesignTokens.emeraldNow : Color.white.opacity(0.16))
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            } else {
+                Text("开启后本机将监听 0.0.0.0:\(viewModel.hubPort) 并生成鉴权口令，接收其他 Mac 上报的额度。")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(12)
+        .frame(width: 288)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(hex: 0x1B1E28).opacity(0.97))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+        )
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
     }
 
     private var quitConfirmationPopover: some View {
@@ -141,6 +257,32 @@ struct PopoverRootView: View {
 
                 HStack(spacing: 4) {
                     Button {
+                        viewModel.refreshHostAddresses()
+                        withAnimation(.easeOut(duration: 0.14)) {
+                            showQuitConfirmation = false
+                            showMultiMacPanel.toggle()
+                        }
+                    } label: {
+                        Image(systemName: "antenna.radiowaves.left.and.right")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(
+                                viewModel.isSharingEnabled
+                                    ? DesignTokens.emeraldTick
+                                    : ((isHoveringMultiMac || showMultiMacPanel) ? Color.white : Color.white.opacity(0.65))
+                            )
+                            .frame(width: 24, height: 24)
+                            .background(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .fill((isHoveringMultiMac || showMultiMacPanel) ? Color.white.opacity(0.15) : Color.clear)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { hovering in
+                        isHoveringMultiMac = hovering
+                    }
+                    .help(viewModel.isSharingEnabled ? "多台 Mac 汇总已开启（点击查看加入口令）" : "配置多台 Mac 汇总")
+
+                    Button {
                         viewModel.manualRefresh()
                     } label: {
                         Image(systemName: "arrow.clockwise")
@@ -168,6 +310,7 @@ struct PopoverRootView: View {
 
                     Button {
                         withAnimation(.easeOut(duration: 0.15)) {
+                            showMultiMacPanel = false
                             showQuitConfirmation.toggle()
                         }
                     } label: {

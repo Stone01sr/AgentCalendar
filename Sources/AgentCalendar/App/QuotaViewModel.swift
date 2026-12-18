@@ -33,13 +33,27 @@ final class QuotaViewModel {
     var connectionState: HubConnectionState = .connecting
     var scrollToNowNonce: Int = 0
 
-    private let streamClient: HubStreamClient
-    private let localCollector: CollectorScheduler?
+    // Multi-Mac sharing state
+    var isSharingEnabled: Bool
+    var isTogglingSharing = false
+    var hubPort: UInt16
+    var hubReportToken: String?
+    var detectedAddresses: [MultiMacManager.DetectedHostAddress] = []
+    var selectedAddressIP: String = ""
+    var sharingErrorMessage: String?
+    var copiedJoinCommand = false
+
+    private var streamClient: HubStreamClient
+    private var localCollector: CollectorScheduler?
     private var clockTimer: Timer?
 
     init(config: AppConfig, localCollector: CollectorScheduler?) {
         self.localCollector = localCollector
         self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
+        self.isSharingEnabled = config.hubBindHost != "127.0.0.1" && config.hubBindHost != "localhost"
+        self.hubPort = config.hubPort
+        self.hubReportToken = config.hubReportToken
+        refreshHostAddresses()
     }
 
     func start() {
@@ -68,6 +82,71 @@ final class QuotaViewModel {
         clockTimer?.invalidate()
         clockTimer = nil
         streamClient.stop()
+    }
+
+    func reconfigure(config: AppConfig, localCollector: CollectorScheduler?) {
+        streamClient.stop()
+        self.localCollector = localCollector
+        self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
+        self.isSharingEnabled = config.hubBindHost != "127.0.0.1" && config.hubBindHost != "localhost"
+        self.hubPort = config.hubPort
+        self.hubReportToken = config.hubReportToken
+        refreshHostAddresses()
+
+        streamClient.start(
+            onUpdate: { [weak self] newResponse in
+                Task { @MainActor in
+                    self?.response = newResponse
+                }
+            },
+            onStateChange: { [weak self] newState in
+                Task { @MainActor in
+                    self?.connectionState = newState
+                }
+            }
+        )
+    }
+
+    func refreshHostAddresses() {
+        let addresses = MultiMacManager.detectLocalHostAddresses()
+        detectedAddresses = addresses
+        if selectedAddressIP.isEmpty || !addresses.contains(where: { $0.ip == selectedAddressIP }) {
+            selectedAddressIP = addresses.first?.ip ?? "127.0.0.1"
+        }
+    }
+
+    var currentJoinCommand: String {
+        let hostIP = selectedAddressIP.isEmpty ? (detectedAddresses.first?.ip ?? "127.0.0.1") : selectedAddressIP
+        let token = hubReportToken ?? ""
+        let exe = Bundle.main.executablePath ?? "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
+        return MultiMacManager.buildJoinCommand(hostIP: hostIP, port: hubPort, token: token, executablePath: exe)
+    }
+
+    func toggleSharing(_ enabled: Bool) {
+        guard !isTogglingSharing else { return }
+        isTogglingSharing = true
+        sharingErrorMessage = nil
+        copiedJoinCommand = false
+        Task {
+            do {
+                _ = try await AppRuntimeBootstrap.shared.setHubSharing(enabled: enabled)
+                self.refreshHostAddresses()
+            } catch {
+                self.sharingErrorMessage = error.localizedDescription
+            }
+            self.isTogglingSharing = false
+        }
+    }
+
+    func copyJoinCommand() {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(currentJoinCommand, forType: .string)
+        copiedJoinCommand = true
+        Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self.copiedJoinCommand = false
+        }
     }
 
     func refreshFromHubIfEmpty() {

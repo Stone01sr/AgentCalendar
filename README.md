@@ -13,7 +13,7 @@
 
 大多数用量工具只会告诉你 *“4 天后重置”* 或 *“周六 17:00 重置”*，但是单看文字很难直观建立时间概念。
 
-**AgentCalendar** 把所有模型的滚动额度窗口直接展示到一条可拖拽的**时间轴**上，并用一根实时的绿色 **`NOW` 线**标出当下所处的位置：谁刚刷新、谁快撞线、哪个周期消耗过快、下一个可用窗口何时到来，一眼就能看清。
+**AgentCalendar** 把所有模型的滚动额度窗口直接展示在一条可拖拽的**时间轴**上，并用一根实时的绿色 **`NOW` 线**标出当下所处的位置：哪个周期消耗过快、下一个可用窗口何时到来，一目了然。采集与存储、展示分离，支持跨设备监听（只支持mac）。
 
 <p align="left">
 <img src="docs/assets/example-7d.png" alt="AgentCalendar 7d View" width="380" />
@@ -66,41 +66,21 @@ swift run AgentCalendar --adapters mock    # 使用内置 Mock 数据演示，�
 
 ## 多台 Mac 汇总（可选）
 
-1. **主 Mac 开放跨机监听**：创建 `~/.config/agent-calendar/config.json`（模板见 [config/config.example.all-in-one.json](config/config.example.all-in-one.json)）：
+两步即可把另一台 Mac 的额度自动汇总到主 Mac 菜单栏（无需手写 JSON 或 plist）：
 
-   ```json
-   {
-     "role": "all-in-one",
-     "machine_id": "macbook-main",
-     "hub_bind_host": "0.0.0.0",
-     "hub_port": 18920,
-     "hub_report_token": "your-strong-shared-secret",
-     "poll_interval_seconds": 120,
-     "enabled_adapters": ["claude", "codex", "agy"]
-   }
-   ```
-
-   重启应用使配置生效（若启用了系统防火墙，弹窗时放行传入连接）：
+1. **主 Mac 一键开启并复制口令**：
+   点击主 Mac 浮窗右上角的天线图标，打开 **「多台 Mac 汇总」** 开关（会自动切换为 `0.0.0.0:18920` 监听并生成随机鉴权密钥），选择 Tailscale 或局域网 IP 后点击 **「复制加入命令」**（也可在终端运行 `/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar host`）。
+2. **第二台 Mac 一行命令加入**：
+   安装同样的 `.app` 后，直接在终端粘贴并运行刚才复制的命令（自动写入配置、检测连通性并安装开机后台常驻 `launchd` 服务）：
 
    ```bash
-   pkill -x AgentCalendar || true && open dist/AgentCalendar.app
+   /Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar join --hub http://100.64.0.12:18920 --token ac_xxxx
    ```
 
-2. **第二台 Mac 以 `collector` 模式上报**：同架构 Mac 可直接拷贝 `.build/release/AgentCalendar` 到 `/usr/local/bin/AgentCalendar`（或本地 `swift build -c release`），指向主 Mac 的局域网 / Tailscale IP 启动：
+   - **效果**：同一 Claude / Codex 账号自动合并为共享池卡片（标题旁显示 `2/2机`，取最新快照不累加）；不同账号自动拆卡；离线 >5 分钟标记离线并保留最后快照。
+   - **退出汇总**：在第二台 Mac 运行 `/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar unjoin` 即可停止并卸载后台服务。
 
-   ```bash
-   HUB_REPORT_TOKEN="your-strong-shared-secret" \
-   /usr/local/bin/AgentCalendar \
-     --role collector \
-     --machine-id mac-mini-office \
-     --hub-url http://100.64.0.12:18920 \
-     --adapters claude,codex,agy \
-     --interval 120
-   ```
-
-   如需开机后台常驻，可配置 [config/com.agentcalendar.collector.plist](config/com.agentcalendar.collector.plist) 加载至 `~/Library/LaunchAgents/`。
-
-3. **验证汇总**：打开主 Mac 浮窗或执行 `curl -s http://127.0.0.1:18920/api/v1/quotas/latest`——同账号自动合并显示 `2/2机`，不同账号独立拆卡，断网 >5 分钟自动标为离线并保留最后快照。
+*(如需手工配置文件或无界面独立部署 `--role hub` / `--role collector`，参考 [config/](config/) 示例。)*
 
 ---
 
