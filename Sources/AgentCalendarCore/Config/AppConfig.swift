@@ -21,6 +21,10 @@ public struct AppConfig: Codable, Sendable, Equatable {
     public var offlineThresholdSeconds: Double
     public var enabledAdapters: [String]
 
+    public var isMultiMacSharingEnabled: Bool {
+        hubBindHost != "127.0.0.1" && hubBindHost != "localhost"
+    }
+
     enum CodingKeys: String, CodingKey {
         case role
         case machineId = "machine_id"

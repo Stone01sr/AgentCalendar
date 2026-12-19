@@ -98,11 +98,45 @@ final class AppRuntimeBootstrap {
 
 @MainActor
 final class AgentCalendarAppDelegate: NSObject, NSApplicationDelegate {
+    private var workspaceObservers: [NSObjectProtocol] = []
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.accessory)
+
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        let sleepNames: [Notification.Name] = [
+            NSWorkspace.screensDidSleepNotification,
+            NSWorkspace.willSleepNotification
+        ]
+        for name in sleepNames {
+            let token = wsCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    AppRuntimeBootstrap.shared.collector?.pause()
+                }
+            }
+            workspaceObservers.append(token)
+        }
+
+        let wakeNames: [Notification.Name] = [
+            NSWorkspace.screensDidWakeNotification,
+            NSWorkspace.didWakeNotification
+        ]
+        for name in wakeNames {
+            let token = wsCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    AppRuntimeBootstrap.shared.collector?.resume(triggerImmediately: true)
+                }
+            }
+            workspaceObservers.append(token)
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        let wsCenter = NSWorkspace.shared.notificationCenter
+        for token in workspaceObservers {
+            wsCenter.removeObserver(token)
+        }
+        workspaceObservers.removeAll()
         AppRuntimeBootstrap.shared.shutdown()
     }
 }
@@ -112,12 +146,16 @@ struct AgentCalendarMenuBarApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            if let vm = AppRuntimeBootstrap.shared.viewModel {
-                PopoverRootView(viewModel: vm)
-            } else {
-                Text("正在初始化 AgentCalendar...")
-                    .padding()
+            Group {
+                if let vm = AppRuntimeBootstrap.shared.viewModel {
+                    PopoverRootView(viewModel: vm)
+                } else {
+                    Text("正在初始化 AgentCalendar...")
+                        .padding()
+                }
             }
+            // Dark-only palette: keep the popover dark regardless of system appearance.
+            .environment(\.colorScheme, .dark)
         } label: {
             if let vm = AppRuntimeBootstrap.shared.viewModel {
                 MenuBarLabelView(viewModel: vm)

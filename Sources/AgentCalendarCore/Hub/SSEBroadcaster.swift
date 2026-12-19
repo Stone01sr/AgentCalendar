@@ -7,6 +7,8 @@ public final class SSEBroadcaster: @unchecked Sendable {
     private var clients: [UUID: NWConnection] = [:]
     private let queue = DispatchQueue(label: "com.agentcalendar.sse-broadcaster")
     private var heartbeatTimer: DispatchSourceTimer?
+    private var heartbeatEnabled = false
+    private var heartbeatInterval: TimeInterval = 60
 
     public init() {}
 
@@ -14,21 +16,21 @@ public final class SSEBroadcaster: @unchecked Sendable {
         lock.withLock { clients.count }
     }
 
-    public func startHeartbeat(intervalSeconds: TimeInterval = 15) {
+    public func startHeartbeat(intervalSeconds: TimeInterval = 60) {
         lock.withLock {
+            heartbeatEnabled = true
+            heartbeatInterval = max(5, intervalSeconds)
             heartbeatTimer?.cancel()
-            let timer = DispatchSource.makeTimerSource(queue: queue)
-            timer.schedule(deadline: .now() + intervalSeconds, repeating: intervalSeconds)
-            timer.setEventHandler { [weak self] in
-                self?.sendRawToAll(": heartbeat\n\n")
+            heartbeatTimer = nil
+            if !clients.isEmpty {
+                startHeartbeatTimerUnlocked()
             }
-            timer.resume()
-            heartbeatTimer = timer
         }
     }
 
     public func stopAll() {
         let connectionsToClose: [NWConnection] = lock.withLock {
+            heartbeatEnabled = false
             heartbeatTimer?.cancel()
             heartbeatTimer = nil
             let all = Array(clients.values)
@@ -58,6 +60,9 @@ public final class SSEBroadcaster: @unchecked Sendable {
 
         lock.withLock {
             clients[id] = connection
+            if heartbeatEnabled && heartbeatTimer == nil {
+                startHeartbeatTimerUnlocked()
+            }
         }
 
         connection.stateUpdateHandler = { [weak self] state in
@@ -105,7 +110,21 @@ public final class SSEBroadcaster: @unchecked Sendable {
     private func removeClient(_ id: UUID) {
         lock.withLock {
             _ = clients.removeValue(forKey: id)
+            if clients.isEmpty {
+                heartbeatTimer?.cancel()
+                heartbeatTimer = nil
+            }
         }
+    }
+
+    private func startHeartbeatTimerUnlocked() {
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now() + heartbeatInterval, repeating: heartbeatInterval)
+        timer.setEventHandler { [weak self] in
+            self?.sendRawToAll(": heartbeat\n\n")
+        }
+        timer.resume()
+        heartbeatTimer = timer
     }
 
     private static func formatEvent(name: String, data: Data) -> Data {

@@ -99,6 +99,27 @@ public final class CodexAdapter: QuotaAdapter, @unchecked Sendable {
     }
 
     public func collect(machineId: String, now: Date) async throws -> [QuotaReport] {
+        let spend = LocalSpendScanner.shared.collectCodexSpend(now: now)
+        let report = await collectQuotaOnly(machineId: machineId, now: now)
+        return [
+            QuotaReport(
+                machineId: report.machineId,
+                accountId: report.accountId,
+                accountLabel: report.accountLabel,
+                provider: report.provider,
+                plan: report.plan,
+                status: report.status,
+                errorMessage: report.errorMessage,
+                windows: report.windows,
+                costUsdToday: spend.todayCostUsd,
+                fetchedAt: report.fetchedAt,
+                source: report.source,
+                hourlySpend: spend.buckets
+            )
+        ]
+    }
+
+    private func collectQuotaOnly(machineId: String, now: Date) async -> QuotaReport {
         let codexHome = resolveCodexHome()
         let authPath = "\(codexHome)/auth.json"
         let auth = loadAuthFile(at: authPath)
@@ -120,23 +141,21 @@ public final class CodexAdapter: QuotaAdapter, @unchecked Sendable {
                 now: now,
                 note: "未检测到 auth.json Token，已回退读取本地会话缓存"
             ) {
-                return [sessionReport]
+                return sessionReport
             }
-            return [
-                QuotaReport(
-                    machineId: machineId,
-                    accountId: derivedAccountId,
-                    accountLabel: "Codex",
-                    provider: .codex,
-                    plan: "Plus",
-                    status: .authExpired,
-                    errorMessage: "未检测到 Codex 登录态（请先安装并运行 codex login）",
-                    windows: [],
-                    costUsdToday: 0,
-                    fetchedAt: ISO8601Helper.formatFractional(now),
-                    source: .localTokenApi
-                )
-            ]
+            return QuotaReport(
+                machineId: machineId,
+                accountId: derivedAccountId,
+                accountLabel: "Codex",
+                provider: .codex,
+                plan: "Plus",
+                status: .authExpired,
+                errorMessage: "未检测到 Codex 登录态（请先安装并运行 codex login）",
+                windows: [],
+                costUsdToday: 0,
+                fetchedAt: ISO8601Helper.formatFractional(now),
+                source: .localTokenApi
+            )
         }
 
         do {
@@ -150,42 +169,40 @@ public final class CodexAdapter: QuotaAdapter, @unchecked Sendable {
             lock.withLock {
                 lastSuccessReport = report
             }
-            return [report]
+            return report
         } catch let apiError as CodexAPIError {
             switch apiError {
             case .unauthorized:
-                return [
-                    QuotaReport(
-                        machineId: machineId,
-                        accountId: derivedAccountId,
-                        accountLabel: "Codex",
-                        provider: .codex,
-                        plan: "Plus",
-                        status: .authExpired,
-                        errorMessage: "Codex 登录态已过期，请在终端重新运行 codex login",
-                        windows: [],
-                        costUsdToday: 0,
-                        fetchedAt: ISO8601Helper.formatFractional(now),
-                        source: .localTokenApi
-                    )
-                ]
+                return QuotaReport(
+                    machineId: machineId,
+                    accountId: derivedAccountId,
+                    accountLabel: "Codex",
+                    provider: .codex,
+                    plan: "Plus",
+                    status: .authExpired,
+                    errorMessage: "Codex 登录态已过期，请在终端重新运行 codex login",
+                    windows: [],
+                    costUsdToday: 0,
+                    fetchedAt: ISO8601Helper.formatFractional(now),
+                    source: .localTokenApi
+                )
             case .rateLimited, .httpError, .invalidPayload:
-                return [fallbackReport(
+                return fallbackReport(
                     codexHome: codexHome,
                     machineId: machineId,
                     accountId: derivedAccountId,
                     now: now,
                     reason: apiError.localizedDescription
-                )]
+                )
             }
         } catch {
-            return [fallbackReport(
+            return fallbackReport(
                 codexHome: codexHome,
                 machineId: machineId,
                 accountId: derivedAccountId,
                 now: now,
                 reason: "Codex 接口网络异常: \(error.localizedDescription)"
-            )]
+            )
         }
     }
 
@@ -398,7 +415,7 @@ public final class CodexAdapter: QuotaAdapter, @unchecked Sendable {
         files.sort { $0.modDate > $1.modDate }
 
         for entry in files.prefix(10) {
-            guard let content = try? String(contentsOf: entry.url, encoding: .utf8) else { continue }
+            guard let content = Self.readTailUTF8(of: entry.url) else { continue }
             for line in content.split(separator: "\n").reversed() {
                 guard line.contains("rate_limits"),
                       let lineData = String(line).data(using: .utf8),
@@ -415,6 +432,33 @@ public final class CodexAdapter: QuotaAdapter, @unchecked Sendable {
             }
         }
         return nil
+    }
+
+    static func readTailUTF8(of url: URL, maxBytes: Int = 128 * 1024) -> String? {
+        guard let handle = try? FileHandle(forReadingFrom: url) else {
+            return nil
+        }
+        defer { try? handle.close() }
+
+        guard let fileSize = try? handle.seekToEnd() else {
+            return nil
+        }
+
+        let isTruncated = fileSize > UInt64(maxBytes)
+        let offset: UInt64 = isTruncated ? (fileSize - UInt64(maxBytes)) : 0
+        do {
+            try handle.seek(toOffset: offset)
+        } catch {
+            return nil
+        }
+
+        let data = handle.readDataToEndOfFile()
+        guard !data.isEmpty else { return nil }
+        var text = String(decoding: data, as: UTF8.self)
+        if isTruncated, let firstNewline = text.firstIndex(of: "\n") {
+            text = String(text[text.index(after: firstNewline)...])
+        }
+        return text
     }
 
     public static func parseSessionRateLimitsLine(

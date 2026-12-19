@@ -8,6 +8,7 @@ struct TimelineSectionView: View {
     @Binding var viewMode: TimelineMode
     let scrollToNowNonce: Int
     let onSwitchMode: (TimelineMode) -> Void
+    var onHoverCycle: ((HoverBreakdownTarget?, CGFloat) -> Void)? = nil
 
     @State private var scrollOffsetX: CGFloat = 0
     @State private var viewportWidth: CGFloat = 300
@@ -111,6 +112,12 @@ struct TimelineSectionView: View {
                     .buttonStyle(.plain)
                     .help("平滑滚动回到当前时间线")
                 }
+
+                Text(DesignTokens.formatChineseNow(now))
+                    .font(.system(size: 10, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.68))
+                    .lineLimit(1)
+                    .fixedSize()
             }
 
             // Timeline rows: fixed left labels + horizontally draggable track directly on glass
@@ -121,10 +128,12 @@ struct TimelineSectionView: View {
                             .font(.system(size: 10, weight: .medium))
                             .foregroundStyle(Color.white.opacity(0.80))
                             .lineLimit(1)
+                            .truncationMode(.tail)
                             .frame(height: laneHeight, alignment: .leading)
+                            .help(account.accountLabel)
                     }
                 }
-                .frame(width: 52, alignment: .leading)
+                .frame(width: 68, alignment: .leading)
                 .padding(.top, 18)
 
                 HorizontalTimelineScrollView(
@@ -270,12 +279,37 @@ struct TimelineSectionView: View {
 
     @ViewBuilder
     private func cycleBar(account: AggregatedAccountCard, cycle: TimelineCycle, width: CGFloat) -> some View {
+        let windowType: WindowType = viewMode == .h24 ? .h5 : .d7
+        let isFutureOnly = cycle.usedPercent <= 0 && (cycle.startDate ?? .distantPast) > now
+        TimelineCycleBarView(
+            account: account,
+            windowType: windowType,
+            cycle: cycle,
+            width: width,
+            laneHeight: laneHeight,
+            isInteractive: !isFutureOnly,
+            onHoverCycle: onHoverCycle
+        )
+    }
+}
+
+private struct TimelineCycleBarView: View {
+    let account: AggregatedAccountCard
+    let windowType: WindowType
+    let cycle: TimelineCycle
+    let width: CGFloat
+    let laneHeight: CGFloat
+    let isInteractive: Bool
+    var onHoverCycle: ((HoverBreakdownTarget?, CGFloat) -> Void)?
+
+    @State private var isHovering = false
+
+    var body: some View {
         let usedPct = min(100, max(0, cycle.usedPercent))
         let fillWidth = width * CGFloat(usedPct / 100.0)
         let fillColor = DesignTokens.densityColor(for: account.provider, densityPercent: cycle.densityPercent)
         let insideTail = usedPct >= 18
         let labelStr = "\(Int(usedPct.rounded()))%"
-        let tooltipText = cycleTooltip(account: account, cycle: cycle)
 
         ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 7, style: .continuous)
@@ -306,16 +340,23 @@ struct TimelineSectionView: View {
         }
         .frame(width: width, height: laneHeight, alignment: .leading)
         .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-        .help(tooltipText)
-    }
-
-    private func cycleTooltip(account: AggregatedAccountCard, cycle: TimelineCycle) -> String {
-        let usedStr = "\(Int(cycle.usedPercent.rounded()))%"
-        let densityNote = cycle.isCurrent
-            ? String(format: "当前消耗密度 %.0f%% (%.2fx)", cycle.densityPercent, cycle.rateRatio)
-            : "周期密度 \(usedStr)"
-        let resetText = cycle.endDate.map { DesignTokens.formatHMS($0) } ?? cycle.endAt
-        return "\(account.accountLabel) · 已用 \(usedStr) · \(densityNote) · 重置 \(resetText)"
+        .overlay {
+            if isHovering && isInteractive {
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .stroke(Color.white.opacity(0.45), lineWidth: 1)
+            }
+        }
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            guard isInteractive else { return }
+            isHovering = hovering
+            let target = HoverBreakdownTarget.fromTimelineCycle(
+                account: account,
+                windowType: windowType,
+                cycle: cycle
+            )
+            onHoverCycle?(target, hovering ? NSEvent.mouseLocation.y : -1)
+        }
     }
 }
 

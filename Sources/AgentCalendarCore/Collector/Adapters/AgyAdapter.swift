@@ -139,7 +139,26 @@ public final class AgyAdapter: QuotaAdapter, @unchecked Sendable {
         }
 
         do {
-            return try Self.parseUsageJSON(jsonData, machineId: machineId, now: now)
+            let reports = try Self.parseUsageJSON(jsonData, machineId: machineId, now: now)
+            let spend = LocalSpendScanner.shared.collectAgySpendByGroup(now: now)
+            return reports.map { report in
+                let buckets = spend.bucketsByGroup[report.accountId] ?? []
+                let todayUsd = spend.todayCostByGroup[report.accountId] ?? 0
+                return QuotaReport(
+                    machineId: report.machineId,
+                    accountId: report.accountId,
+                    accountLabel: report.accountLabel,
+                    provider: report.provider,
+                    plan: report.plan,
+                    status: report.status,
+                    errorMessage: report.errorMessage,
+                    windows: report.windows,
+                    costUsdToday: todayUsd,
+                    fetchedAt: report.fetchedAt,
+                    source: report.source,
+                    hourlySpend: buckets
+                )
+            }
         } catch {
             return [
                 QuotaReport(

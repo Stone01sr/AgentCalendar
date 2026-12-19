@@ -9,6 +9,12 @@ enum TimelineMode: String, CaseIterable {
     case d7 = "7d"
 }
 
+enum MultiMacCommandKind: String, CaseIterable {
+    case join
+    case restart
+    case unjoin
+}
+
 enum MenuBarHealthTone {
     case emerald
     case amber
@@ -41,16 +47,17 @@ final class QuotaViewModel {
     var detectedAddresses: [MultiMacManager.DetectedHostAddress] = []
     var selectedAddressIP: String = ""
     var sharingErrorMessage: String?
-    var copiedJoinCommand = false
+    var copiedCommand: MultiMacCommandKind? = nil
 
     private var streamClient: HubStreamClient
     private var localCollector: CollectorScheduler?
     private var clockTimer: Timer?
+    private var copyResetTask: Task<Void, Never>?
 
     init(config: AppConfig, localCollector: CollectorScheduler?) {
         self.localCollector = localCollector
         self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
-        self.isSharingEnabled = config.hubBindHost != "127.0.0.1" && config.hubBindHost != "localhost"
+        self.isSharingEnabled = config.isMultiMacSharingEnabled
         self.hubPort = config.hubPort
         self.hubReportToken = config.hubReportToken
         refreshHostAddresses()
@@ -61,6 +68,7 @@ final class QuotaViewModel {
             onUpdate: { [weak self] newResponse in
                 Task { @MainActor in
                     self?.response = newResponse
+                    self?.now = Date()
                 }
             },
             onStateChange: { [weak self] newState in
@@ -69,26 +77,35 @@ final class QuotaViewModel {
                 }
             }
         )
+    }
 
+    func stop() {
         clockTimer?.invalidate()
-        clockTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+        clockTimer = nil
+        copyResetTask?.cancel()
+        copyResetTask = nil
+        copiedCommand = nil
+        streamClient.stop()
+    }
+
+    func setPopoverVisible(_ visible: Bool) {
+        clockTimer?.invalidate()
+        clockTimer = nil
+        guard visible else { return }
+
+        now = Date()
+        clockTimer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.now = Date()
             }
         }
     }
 
-    func stop() {
-        clockTimer?.invalidate()
-        clockTimer = nil
-        streamClient.stop()
-    }
-
     func reconfigure(config: AppConfig, localCollector: CollectorScheduler?) {
         streamClient.stop()
         self.localCollector = localCollector
         self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
-        self.isSharingEnabled = config.hubBindHost != "127.0.0.1" && config.hubBindHost != "localhost"
+        self.isSharingEnabled = config.isMultiMacSharingEnabled
         self.hubPort = config.hubPort
         self.hubReportToken = config.hubReportToken
         refreshHostAddresses()
@@ -97,6 +114,7 @@ final class QuotaViewModel {
             onUpdate: { [weak self] newResponse in
                 Task { @MainActor in
                     self?.response = newResponse
+                    self?.now = Date()
                 }
             },
             onStateChange: { [weak self] newState in
@@ -118,15 +136,32 @@ final class QuotaViewModel {
     var currentJoinCommand: String {
         let hostIP = selectedAddressIP.isEmpty ? (detectedAddresses.first?.ip ?? "127.0.0.1") : selectedAddressIP
         let token = hubReportToken ?? ""
-        let exe = Bundle.main.executablePath ?? "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
-        return MultiMacManager.buildJoinCommand(hostIP: hostIP, port: hubPort, token: token, executablePath: exe)
+        return MultiMacManager.buildJoinCommand(hostIP: hostIP, port: hubPort, token: token)
+    }
+
+    var currentRestartCommand: String {
+        MultiMacManager.buildRestartCommand()
+    }
+
+    var currentUnjoinCommand: String {
+        MultiMacManager.buildUnjoinCommand()
+    }
+
+    func commandText(for kind: MultiMacCommandKind) -> String {
+        switch kind {
+        case .join: return currentJoinCommand
+        case .restart: return currentRestartCommand
+        case .unjoin: return currentUnjoinCommand
+        }
     }
 
     func toggleSharing(_ enabled: Bool) {
         guard !isTogglingSharing else { return }
         isTogglingSharing = true
         sharingErrorMessage = nil
-        copiedJoinCommand = false
+        copyResetTask?.cancel()
+        copyResetTask = nil
+        copiedCommand = nil
         Task {
             do {
                 _ = try await AppRuntimeBootstrap.shared.setHubSharing(enabled: enabled)
@@ -138,14 +173,18 @@ final class QuotaViewModel {
         }
     }
 
-    func copyJoinCommand() {
+    func copyMultiMacCommand(_ kind: MultiMacCommandKind) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        pasteboard.setString(currentJoinCommand, forType: .string)
-        copiedJoinCommand = true
-        Task {
+        pasteboard.setString(commandText(for: kind), forType: .string)
+        copiedCommand = kind
+        copyResetTask?.cancel()
+        copyResetTask = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self.copiedJoinCommand = false
+            guard !Task.isCancelled else { return }
+            if self.copiedCommand == kind {
+                self.copiedCommand = nil
+            }
         }
     }
 
@@ -202,6 +241,10 @@ final class QuotaViewModel {
 
     var accounts: [AggregatedAccountCard] {
         response?.accounts ?? []
+    }
+
+    var spendSummary30d: SpendSummary30d? {
+        response?.spendSummary30d
     }
 
     var topWeeklyBars: [QuotaAggregator.WeeklyUsageBarItem] {

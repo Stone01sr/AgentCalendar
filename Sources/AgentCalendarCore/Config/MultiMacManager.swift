@@ -20,6 +20,8 @@ public enum MultiMacError: Error, LocalizedError {
 }
 
 public enum MultiMacManager {
+    public static let collectorLaunchAgentLabel = "com.agentcalendar.collector"
+
     public struct DetectedHostAddress: Sendable, Equatable, Identifiable {
         public var id: String { "\(interfaceName)-\(ip)" }
         public let ip: String
@@ -182,6 +184,20 @@ public enum MultiMacManager {
         return "\(quotedExe) join --hub http://\(hostIP):\(port) --token \(token)"
     }
 
+    public static func buildRestartCommand(
+        executablePath: String = "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
+    ) -> String {
+        let quotedExe = executablePath.contains(" ") ? "\"\(executablePath)\"" : executablePath
+        return "\(quotedExe) restart"
+    }
+
+    public static func buildUnjoinCommand(
+        executablePath: String = "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
+    ) -> String {
+        let quotedExe = executablePath.contains(" ") ? "\"\(executablePath)\"" : executablePath
+        return "\(quotedExe) unjoin"
+    }
+
     public static func parseJoinArguments(_ args: [String]) throws -> JoinOptions {
         var hubUrl: String?
         var token: String?
@@ -297,7 +313,7 @@ public enum MultiMacManager {
         <plist version="1.0">
         <dict>
           <key>Label</key>
-          <string>com.agentcalendar.collector</string>
+          <string>\(collectorLaunchAgentLabel)</string>
           <key>ProgramArguments</key>
           <array>
             <string>\(xmlEscape(executablePath))</string>

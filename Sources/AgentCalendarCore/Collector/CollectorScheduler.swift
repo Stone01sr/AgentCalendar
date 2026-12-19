@@ -9,6 +9,16 @@ public final class CollectorScheduler: @unchecked Sendable {
     private let lock = NSLock()
     private var loopTask: Task<Void, Never>?
     private var isCollecting = false
+    private var isStarted = false
+    private var isPausedState = false
+
+    public var isPaused: Bool {
+        lock.withLock { isPausedState }
+    }
+
+    public var isRunningLoop: Bool {
+        lock.withLock { loopTask != nil }
+    }
 
     public init(config: AppConfig, adapters: [any QuotaAdapter]? = nil) {
         self.config = config
@@ -59,27 +69,54 @@ public final class CollectorScheduler: @unchecked Sendable {
 
     public func start() {
         lock.withLock {
-            guard loopTask == nil else { return }
-            let intervalNs = UInt64(max(5, config.pollIntervalSeconds) * 1_000_000_000)
-            loopTask = Task.detached { [weak self] in
-                guard let self else { return }
-                await self.triggerNow()
-                while !Task.isCancelled {
-                    try? await Task.sleep(nanoseconds: intervalNs)
-                    if Task.isCancelled { break }
-                    await self.triggerNow()
-                }
-            }
+            isStarted = true
+            guard !isPausedState, loopTask == nil else { return }
+            spawnLoopTaskUnlocked(triggerImmediately: true)
         }
     }
 
     public func stop() {
         let task = lock.withLock {
+            isStarted = false
+            isPausedState = false
             let current = loopTask
             loopTask = nil
             return current
         }
         task?.cancel()
+    }
+
+    public func pause() {
+        let task = lock.withLock { () -> Task<Void, Never>? in
+            isPausedState = true
+            let current = loopTask
+            loopTask = nil
+            return current
+        }
+        task?.cancel()
+    }
+
+    public func resume(triggerImmediately: Bool = true) {
+        lock.withLock {
+            isPausedState = false
+            guard isStarted, loopTask == nil else { return }
+            spawnLoopTaskUnlocked(triggerImmediately: triggerImmediately)
+        }
+    }
+
+    private func spawnLoopTaskUnlocked(triggerImmediately: Bool) {
+        let intervalNs = UInt64(max(5, config.pollIntervalSeconds) * 1_000_000_000)
+        loopTask = Task.detached { [weak self] in
+            guard let self else { return }
+            if triggerImmediately {
+                await self.triggerNow()
+            }
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: intervalNs)
+                if Task.isCancelled { break }
+                await self.triggerNow()
+            }
+        }
     }
 
     @discardableResult

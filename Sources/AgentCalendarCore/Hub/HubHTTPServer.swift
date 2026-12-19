@@ -31,6 +31,7 @@ public final class HubHTTPServer: @unchecked Sendable {
     private var listener: NWListener?
     private var boundPort: UInt16 = 0
     private var onRefreshRequested: (@Sendable () async -> Void)?
+    private var pendingBroadcastItem: DispatchWorkItem?
 
     private let encoder: JSONEncoder = {
         let enc = JSONEncoder()
@@ -121,7 +122,9 @@ public final class HubHTTPServer: @unchecked Sendable {
     }
 
     public func stop() {
-        let current = lock.withLock {
+        let current = lock.withLock { () -> NWListener? in
+            pendingBroadcastItem?.cancel()
+            pendingBroadcastItem = nil
             let l = listener
             listener = nil
             return l
@@ -131,8 +134,25 @@ public final class HubHTTPServer: @unchecked Sendable {
     }
 
     public func broadcastLatest() {
+        guard broadcaster.clientCount > 0 else { return }
         guard let data = try? encodedAggregatedResponse() else { return }
         broadcaster.broadcast(event: "quota_update", jsonData: data)
+    }
+
+    public func scheduleBroadcastLatest(debounceSeconds: TimeInterval = 0.15) {
+        guard broadcaster.clientCount > 0 else { return }
+        lock.withLock {
+            pendingBroadcastItem?.cancel()
+            let item = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.lock.withLock {
+                    self.pendingBroadcastItem = nil
+                }
+                self.broadcastLatest()
+            }
+            pendingBroadcastItem = item
+            queue.asyncAfter(deadline: .now() + debounceSeconds, execute: item)
+        }
     }
 
     // MARK: - Connection & HTTP Framing
@@ -248,7 +268,7 @@ public final class HubHTTPServer: @unchecked Sendable {
                     return
                 }
                 try store.ingest(reports: reports, receivedAt: Date(), updateMachineLastSeen: true)
-                broadcastLatest()
+                scheduleBroadcastLatest()
                 let ack = Data("{\"accepted\":\(reports.count)}".utf8)
                 sendResponse(on: connection, statusCode: 200, statusText: "OK", body: ack)
             } catch {
@@ -306,10 +326,14 @@ public final class HubHTTPServer: @unchecked Sendable {
     }
 
     private func encodedAggregatedResponse() throws -> Data {
+        let onlyMachineId: String? = (config.role == .allInOne && !config.isMultiMacSharingEnabled)
+            ? config.machineId
+            : nil
         let aggregated = try QuotaAggregator.aggregate(
             store: store,
             now: Date(),
-            offlineThresholdSeconds: config.offlineThresholdSeconds
+            offlineThresholdSeconds: config.offlineThresholdSeconds,
+            onlyMachineId: onlyMachineId
         )
         return try encoder.encode(aggregated)
     }

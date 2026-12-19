@@ -4,7 +4,7 @@ import AgentCalendarCore
 
 enum DesignTokens {
     static let popoverWidth: CGFloat = 392
-    static let popoverBg = Color(red: 26/255, green: 28/255, blue: 36/255).opacity(0.34)
+    static let popoverBg = Color(red: 22/255, green: 24/255, blue: 32/255).opacity(0.18)
     static let trackBg = Color.white.opacity(0.12)
     static let timelineLaneBg = Color.white.opacity(0.04)
     static let timelineCycleTrackBg = Color.white.opacity(0.10)
@@ -110,6 +110,51 @@ enum DesignTokens {
             cal.component(.minute, from: date),
             cal.component(.second, from: date)
         )
+    }
+
+    static func formatUSD(_ amount: Double) -> String {
+        let clamped = max(0, amount)
+        if clamped >= 100 {
+            return String(format: "$%.1f", clamped)
+        }
+        return String(format: "$%.2f", clamped)
+    }
+
+    static func formatTokens(_ count: Int64) -> String {
+        let c = max(0, count)
+        if c >= 1_000_000_000 {
+            return String(format: "%.1fB", Double(c) / 1_000_000_000.0)
+        }
+        if c >= 1_000_000 {
+            return String(format: "%.1fM", Double(c) / 1_000_000.0)
+        }
+        if c >= 1_000 {
+            return String(format: "%.1fK", Double(c) / 1_000.0)
+        }
+        return "\(c)"
+    }
+
+    static func formatShortMonthDay(_ date: Date?) -> String {
+        guard let date else { return "--" }
+        let cal = Calendar.current
+        return "\(cal.component(.month, from: date))/\(cal.component(.day, from: date))"
+    }
+
+    static func formatCycleRange(start: Date?, end: Date?, windowType: WindowType) -> String {
+        guard let start, let end else { return "" }
+        let cal = Calendar.current
+        if windowType == .h5 {
+            let sh = cal.component(.hour, from: start)
+            let sm = cal.component(.minute, from: start)
+            let eh = cal.component(.hour, from: end)
+            let em = cal.component(.minute, from: end)
+            if cal.isDate(start, inSameDayAs: end) {
+                return String(format: "%02d:%02d–%02d:%02d", sh, sm, eh, em)
+            }
+            let emd = "\(cal.component(.month, from: end))/\(cal.component(.day, from: end))"
+            return String(format: "%02d:%02d–%@ %02d:%02d", sh, sm, emd, eh, em)
+        }
+        return "\(formatShortMonthDay(start))–\(formatShortMonthDay(end))"
     }
 }
 

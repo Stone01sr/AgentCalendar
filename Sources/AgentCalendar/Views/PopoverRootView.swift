@@ -7,71 +7,156 @@ struct PopoverRootView: View {
     @State private var isHoveringMultiMac = false
     @State private var isHoveringRefresh = false
     @State private var isHoveringQuit = false
+    @State private var isHoveringSpendSummary = false
+    @State private var isHoveringCancelQuit = false
+    @State private var isHoveringConfirmQuit = false
     @State private var showMultiMacPanel = false
     @State private var showQuitConfirmation = false
+    @State private var hoverController = HoverBreakdownPanelController()
+    @State private var hostWindow: NSWindow?
+    @State private var activeHoverKey: String?
+    @State private var previewMultiMacCommand: MultiMacCommandKind = .join
+
+    private var maxCardsScrollHeight: CGFloat {
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 860
+        let lanesCount = max(1, viewModel.accounts.count)
+        let lanesHeight = CGFloat(lanesCount) * 14 + CGFloat(max(0, lanesCount - 1)) * 10
+        let chromeAndTimelineHeight: CGFloat = 16 + 30 + 14 + 24 + 10 + 22 + lanesHeight + 14 + 6
+        let available = visibleHeight - 48 - chromeAndTimelineHeight
+        return min(560, max(360, available))
+    }
 
     var body: some View {
-        ZStack(alignment: .topTrailing) {
-            VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow)
-                .ignoresSafeArea()
-            DesignTokens.popoverBg
-                .ignoresSafeArea()
+        VStack(alignment: .leading, spacing: 0) {
+            headerSection
+                .padding(.bottom, 14)
 
-            VStack(alignment: .leading, spacing: 0) {
-                headerSection
-                    .padding(.bottom, 14)
+            TimelineSectionView(
+                accounts: viewModel.accounts,
+                now: viewModel.now,
+                viewMode: $viewModel.viewMode,
+                scrollToNowNonce: viewModel.scrollToNowNonce,
+                onSwitchMode: { viewModel.switchMode($0) },
+                onHoverCycle: { target, anchorY in
+                    handleWindowHover(target: target, anchorScreenY: anchorY)
+                }
+            )
 
-                TimelineSectionView(
-                    accounts: viewModel.accounts,
-                    now: viewModel.now,
-                    viewMode: $viewModel.viewMode,
-                    scrollToNowNonce: viewModel.scrollToNowNonce,
-                    onSwitchMode: { viewModel.switchMode($0) }
-                )
+            cardsSection
 
-                cardsSection
-
-                hiddenKeyboardShortcuts
+            hiddenKeyboardShortcuts
+        }
+        .padding(.top, 16)
+        .padding(.horizontal, 16)
+        .padding(.bottom, 6)
+        .frame(width: DesignTokens.popoverWidth, alignment: .topLeading)
+        .background {
+            ZStack {
+                VisualEffectBackground(material: .hudWindow, blendingMode: .behindWindow)
+                DesignTokens.popoverBg
             }
-            .padding(.top, 16)
-            .padding(.horizontal, 16)
-            .padding(.bottom, 6)
-
+            .ignoresSafeArea()
+        }
+        .background {
+            MenuBarWindowHeightSync(
+                syncKey: "\(viewModel.accounts.count)-\(viewModel.viewMode.rawValue)-\(viewModel.isSharingEnabled)",
+                onWindowResolved: { win in
+                    hostWindow = win
+                },
+                onWindowDismiss: {
+                    activeHoverKey = nil
+                    hoverController.hideImmediately()
+                }
+            )
+        }
+        .overlay(alignment: .topTrailing) {
             if showQuitConfirmation || showMultiMacPanel {
-                Color.black.opacity(0.001)
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.14)) {
-                            showQuitConfirmation = false
-                            showMultiMacPanel = false
+                ZStack(alignment: .topTrailing) {
+                    Color.black.opacity(0.001)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(.easeOut(duration: 0.14)) {
+                                showQuitConfirmation = false
+                                isHoveringCancelQuit = false
+                                isHoveringConfirmQuit = false
+                                showMultiMacPanel = false
+                            }
                         }
+
+                    if showMultiMacPanel {
+                        multiMacPopover
+                            .padding(.top, 44)
+                            .padding(.trailing, 14)
+                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                            .zIndex(19)
                     }
-            }
 
-            if showMultiMacPanel {
-                multiMacPopover
-                    .padding(.top, 44)
-                    .padding(.trailing, 14)
-                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
-                    .zIndex(19)
-            }
-
-            if showQuitConfirmation {
-                quitConfirmationPopover
-                    .padding(.top, 44)
-                    .padding(.trailing, 14)
-                    .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
-                    .zIndex(20)
+                    if showQuitConfirmation {
+                        quitConfirmationPopover
+                            .padding(.top, 44)
+                            .padding(.trailing, 14)
+                            .transition(.scale(scale: 0.94, anchor: .topTrailing).combined(with: .opacity))
+                            .zIndex(20)
+                    }
+                }
             }
         }
-        .frame(width: DesignTokens.popoverWidth)
         .preferredColorScheme(.dark)
         .onAppear {
+            viewModel.setPopoverVisible(true)
             viewModel.refreshFromHubIfEmpty()
         }
         .onDisappear {
             showQuitConfirmation = false
+            isHoveringCancelQuit = false
+            isHoveringConfirmQuit = false
             showMultiMacPanel = false
+            previewMultiMacCommand = .join
+            activeHoverKey = nil
+            hoverController.hideImmediately()
+            viewModel.setPopoverVisible(false)
+        }
+        .onChange(of: viewModel.response) { _, newResponse in
+            guard let activeHoverKey,
+                  let currentContent = hoverController.currentContent else {
+                return
+            }
+            switch currentContent {
+            case .spendSummary30d:
+                if let summary = newResponse?.spendSummary30d, activeHoverKey == "spend-summary-30d" {
+                    hoverController.updateIfVisible(with: .spendSummary30d(summary))
+                }
+            case .cycleBreakdown(let currentTarget):
+                guard let accounts = newResponse?.accounts,
+                      let matchingAccount = accounts.first(where: { $0.id == currentTarget.accountId }) else {
+                    return
+                }
+                if currentTarget.hoverKey.hasPrefix("window::") {
+                    if let matchingWindow = matchingAccount.windows.first(where: { $0.windowType == currentTarget.windowType }) {
+                        let updated = HoverBreakdownTarget.fromWindow(
+                            accountId: matchingAccount.id,
+                            accountLabel: matchingAccount.accountLabel,
+                            provider: matchingAccount.provider,
+                            window: matchingWindow
+                        )
+                        if updated.hoverKey == activeHoverKey {
+                            hoverController.updateIfVisible(with: .cycleBreakdown(updated))
+                        }
+                    }
+                } else if currentTarget.hoverKey.hasPrefix("cycle::") {
+                    let pool = currentTarget.windowType == .h5 ? matchingAccount.cycles5h : matchingAccount.cycles7d
+                    if let matchingCycle = pool.first(where: { "cycle::\(matchingAccount.id)::\($0.id)" == currentTarget.hoverKey }) {
+                        let updated = HoverBreakdownTarget.fromTimelineCycle(
+                            account: matchingAccount,
+                            windowType: currentTarget.windowType,
+                            cycle: matchingCycle
+                        )
+                        if updated.hoverKey == activeHoverKey {
+                            hoverController.updateIfVisible(with: .cycleBreakdown(updated))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -123,7 +208,7 @@ struct PopoverRootView: View {
                     }
                 }
 
-                Text(viewModel.currentJoinCommand)
+                Text(viewModel.commandText(for: previewMultiMacCommand))
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(Color.white.opacity(0.82))
                     .lineLimit(2)
@@ -135,27 +220,14 @@ struct PopoverRootView: View {
                             .fill(Color.black.opacity(0.32))
                     )
 
-                HStack {
-                    Text("在另一台 Mac 终端粘贴运行即可")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(Color.white.opacity(0.60))
+                Text("在另一台 Mac 终端粘贴运行即可（悬停按钮可预览对应命令）")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.60))
 
-                    Spacer()
-
-                    Button {
-                        viewModel.copyJoinCommand()
-                    } label: {
-                        Text(viewModel.copiedJoinCommand ? "✓ 已复制" : "复制加入命令")
-                            .font(.system(size: 10, weight: .medium))
-                            .foregroundStyle(viewModel.copiedJoinCommand ? Color(hex: 0x09090B) : Color.white)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 4)
-                            .background(
-                                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                    .fill(viewModel.copiedJoinCommand ? DesignTokens.emeraldNow : Color.white.opacity(0.16))
-                            )
-                    }
-                    .buttonStyle(.plain)
+                HStack(spacing: 6) {
+                    multiMacCommandButton(kind: .join, title: "复制加入", icon: "doc.on.doc", isPrimary: true)
+                    multiMacCommandButton(kind: .restart, title: "重启采集", icon: "arrow.clockwise")
+                    multiMacCommandButton(kind: .unjoin, title: "停止采集", icon: "stop.circle", isDestructive: true)
                 }
             } else {
                 Text("开启后本机将监听 0.0.0.0:\(viewModel.hubPort) 并生成鉴权口令，接收其他 Mac 上报的额度。")
@@ -177,56 +249,133 @@ struct PopoverRootView: View {
         .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
     }
 
-    private var quitConfirmationPopover: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("确认退出 AgentCalendar？")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.92))
+    private func multiMacCommandButton(
+        kind: MultiMacCommandKind,
+        title: String,
+        icon: String,
+        isDestructive: Bool = false,
+        isPrimary: Bool = false
+    ) -> some View {
+        let isCopied = viewModel.copiedCommand == kind
+        let fgColor: Color = if isCopied {
+            Color(hex: 0x09090B)
+        } else if isDestructive {
+            Color(hex: 0xFCA5A5)
+        } else if isPrimary {
+            Color.white
+        } else {
+            Color.white.opacity(0.88)
+        }
+        let bgColor: Color = if isCopied {
+            DesignTokens.emeraldNow
+        } else if isDestructive {
+            Color(hex: 0xEF4444).opacity(0.18)
+        } else if isPrimary {
+            Color.white.opacity(0.16)
+        } else {
+            Color.white.opacity(0.09)
+        }
 
-            HStack(spacing: 6) {
+        return Button {
+            previewMultiMacCommand = kind
+            viewModel.copyMultiMacCommand(kind)
+        } label: {
+            HStack(spacing: 3) {
+                Image(systemName: isCopied ? "checkmark" : icon)
+                    .font(.system(size: 9, weight: .semibold))
+                Text(isCopied ? "已复制" : title)
+                    .lineLimit(1)
+            }
+            .font(.system(size: 9.5, weight: .medium))
+            .foregroundStyle(fgColor)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(bgColor)
+            )
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering in
+            if hovering {
+                previewMultiMacCommand = kind
+            }
+        }
+    }
+
+    private var quitConfirmationPopover: some View {
+        VStack(spacing: 11) {
+            Text("确认退出？")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.95))
+                .frame(maxWidth: .infinity, alignment: .center)
+
+            HStack(spacing: 8) {
                 Button {
                     withAnimation(.easeOut(duration: 0.14)) {
                         showQuitConfirmation = false
+                        isHoveringCancelQuit = false
+                        isHoveringConfirmQuit = false
                     }
                 } label: {
                     Text("取消")
-                        .font(.system(size: 10.5, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.85))
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.white.opacity(0.88))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color.white.opacity(0.12))
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color.white.opacity(isHoveringCancelQuit ? 0.16 : 0.10))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(Color.white.opacity(0.12), lineWidth: 0.5)
+                                )
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHoveringCancelQuit = hovering
+                }
 
                 Button {
                     NSApp.terminate(nil)
                 } label: {
-                    Text("确认退出")
-                        .font(.system(size: 10.5, weight: .semibold))
+                    Text("确认")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.white)
-                        .padding(.horizontal, 10)
-                        .padding(.vertical, 4)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 5)
                         .background(
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .fill(Color(hex: 0xEF4444).opacity(0.88))
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(Color(hex: 0xEF4444).opacity(isHoveringConfirmQuit ? 0.85 : 0.72))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                        .stroke(Color(hex: 0xFCA5A5).opacity(0.28), lineWidth: 0.5)
+                                )
                         )
                 }
                 .buttonStyle(.plain)
+                .onHover { hovering in
+                    isHoveringConfirmQuit = hovering
+                }
             }
         }
-        .padding(10)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(hex: 0x1B1E28).opacity(0.96))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                )
-        )
-        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+        .padding(.horizontal, 12)
+        .padding(.vertical, 11)
+        .frame(width: 156)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(.thinMaterial)
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(DesignTokens.popoverBg)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .stroke(Color.white.opacity(0.18), lineWidth: 0.5)
+        }
+        .shadow(color: .black.opacity(0.38), radius: 14, y: 6)
     }
 
     private var headerSection: some View {
@@ -250,14 +399,40 @@ struct PopoverRootView: View {
                         .help("Hub 重连中...")
                 }
 
-                Text(DesignTokens.formatChineseNow(viewModel.now))
-                    .font(.system(size: 10.5, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.80))
-                    .lineLimit(1)
+                if let summary = viewModel.spendSummary30d {
+                    HStack(spacing: 4) {
+                        Text("30d")
+                            .font(.system(size: 9, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.58))
+                        Text(DesignTokens.formatUSD(summary.totalCostUsd))
+                            .font(.system(size: 10.5, weight: .semibold, design: .monospaced))
+                            .foregroundStyle(Color.white.opacity(0.92))
+                    }
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(isHoveringSpendSummary ? Color.white.opacity(0.16) : Color.white.opacity(0.08))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(Color.white.opacity(isHoveringSpendSummary ? 0.22 : 0.10), lineWidth: 0.5)
+                            )
+                    )
+                    .contentShape(Rectangle())
+                    .onHover { hovering in
+                        isHoveringSpendSummary = hovering
+                        handleSpendSummaryHover(
+                            hovering: hovering,
+                            summary: summary,
+                            anchorScreenY: NSEvent.mouseLocation.y
+                        )
+                    }
+                }
 
                 HStack(spacing: 4) {
                     Button {
                         viewModel.refreshHostAddresses()
+                        previewMultiMacCommand = .join
                         withAnimation(.easeOut(duration: 0.14)) {
                             showQuitConfirmation = false
                             showMultiMacPanel.toggle()
@@ -360,10 +535,11 @@ struct PopoverRootView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 26)
         } else if viewModel.accounts.count > 4 {
-            ScrollView(.vertical, showsIndicators: true) {
+            let contentWidth = DesignTokens.popoverWidth - 32
+            VerticalCardsScrollView(viewportWidth: contentWidth, maxHeight: maxCardsScrollHeight) {
                 cardListContent
+                    .frame(width: contentWidth, alignment: .leading)
             }
-            .frame(maxHeight: 360)
         } else {
             cardListContent
         }
@@ -372,13 +548,57 @@ struct PopoverRootView: View {
     private var cardListContent: some View {
         VStack(spacing: 0) {
             ForEach(Array(viewModel.accounts.enumerated()), id: \.element.id) { index, account in
-                AgentCardView(account: account, now: viewModel.now)
+                AgentCardView(
+                    account: account,
+                    now: viewModel.now,
+                    onHoverWindow: { target, anchorY in
+                        handleWindowHover(target: target, anchorScreenY: anchorY)
+                    }
+                )
                 if index < viewModel.accounts.count - 1 {
                     Rectangle()
                         .fill(DesignTokens.dividerSubtle)
                         .frame(height: 1)
                 }
             }
+        }
+    }
+
+    private func handleWindowHover(target: HoverBreakdownTarget?, anchorScreenY: CGFloat) {
+        guard let target else { return }
+        if anchorScreenY < 0 {
+            if activeHoverKey == target.hoverKey {
+                activeHoverKey = nil
+                hoverController.scheduleHide(delay: 0.08)
+            }
+            return
+        }
+        activeHoverKey = target.hoverKey
+        if let parentWindow = hostWindow ?? NSApp.keyWindow {
+            hoverController.show(
+                content: .cycleBreakdown(target),
+                anchorScreenY: anchorScreenY,
+                parentWindow: parentWindow
+            )
+        }
+    }
+
+    private func handleSpendSummaryHover(hovering: Bool, summary: SpendSummary30d, anchorScreenY: CGFloat) {
+        let key = "spend-summary-30d"
+        if !hovering {
+            if activeHoverKey == key {
+                activeHoverKey = nil
+                hoverController.scheduleHide(delay: 0.08)
+            }
+            return
+        }
+        activeHoverKey = key
+        if let parentWindow = hostWindow ?? NSApp.keyWindow {
+            hoverController.show(
+                content: .spendSummary30d(summary),
+                anchorScreenY: anchorScreenY,
+                parentWindow: parentWindow
+            )
         }
     }
 
@@ -398,5 +618,203 @@ struct PopoverRootView: View {
         .frame(width: 0, height: 0)
         .opacity(0)
         .allowsHitTesting(false)
+    }
+}
+
+// MARK: - AppKit Vertical Cards ScrollView & MenuBar Window Height Sync
+
+private final class FlippedClipView: NSClipView {
+    override var isFlipped: Bool { true }
+}
+
+private final class VerticalCardsNSScrollView: NSScrollView {
+    var hostingView: NSView?
+    var lastMeasuredHeight: CGFloat = 0
+    var currentMaxHeight: CGFloat = 500
+
+    override var intrinsicContentSize: NSSize {
+        let h = min(currentMaxHeight, max(1, lastMeasuredHeight))
+        return NSSize(width: NSView.noIntrinsicMetric, height: h)
+    }
+
+    /// Measures `hostingView.fittingSize.height` WITHOUT calling `layoutSubtreeIfNeeded()`
+    /// to avoid AttributeGraph re-entrancy crashes during SwiftUI's `sizeThatFits` pass.
+    func updateContentSize(forWidth width: CGFloat, maxHeight: CGFloat) -> CGFloat {
+        currentMaxHeight = maxHeight
+        guard let hosting = hostingView else { return 0 }
+        let targetWidth = max(1, width)
+        let fitHeight = ceil(hosting.fittingSize.height)
+        let clampedHeight = max(1, fitHeight)
+        if abs(hosting.frame.height - clampedHeight) > 0.5 || abs(hosting.frame.width - targetWidth) > 0.5 {
+            hosting.frame = NSRect(x: 0, y: 0, width: targetWidth, height: clampedHeight)
+        }
+        lastMeasuredHeight = clampedHeight
+        return clampedHeight
+    }
+}
+
+private struct VerticalCardsScrollView<Content: View>: NSViewRepresentable {
+    let viewportWidth: CGFloat
+    let maxHeight: CGFloat
+    let content: () -> Content
+
+    func makeNSView(context: Context) -> VerticalCardsNSScrollView {
+        let scrollView = VerticalCardsNSScrollView()
+        let clipView = FlippedClipView()
+        clipView.drawsBackground = false
+        scrollView.contentView = clipView
+        scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
+        scrollView.scrollerStyle = .overlay
+        scrollView.drawsBackground = false
+        scrollView.borderType = .noBorder
+        scrollView.verticalScrollElasticity = .allowed
+        scrollView.horizontalScrollElasticity = .none
+
+        let hosting = NSHostingView(rootView: content())
+        hosting.translatesAutoresizingMaskIntoConstraints = true
+        scrollView.hostingView = hosting
+        scrollView.documentView = hosting
+        let newHeight = scrollView.updateContentSize(forWidth: viewportWidth, maxHeight: maxHeight)
+        scrollView.hasVerticalScroller = newHeight > maxHeight + 1
+        return scrollView
+    }
+
+    func updateNSView(_ scrollView: VerticalCardsNSScrollView, context: Context) {
+        guard let hosting = scrollView.hostingView as? NSHostingView<Content> else { return }
+        hosting.rootView = content()
+        let oldHeight = scrollView.lastMeasuredHeight
+        let oldMax = scrollView.currentMaxHeight
+        let newHeight = scrollView.updateContentSize(forWidth: viewportWidth, maxHeight: maxHeight)
+        let visibleHeight = min(maxHeight, newHeight)
+        scrollView.hasVerticalScroller = newHeight > maxHeight + 1
+
+        let maxScrollY = max(0, newHeight - visibleHeight)
+        let currentY = scrollView.contentView.bounds.origin.y
+        if currentY > maxScrollY {
+            scrollView.contentView.scroll(to: NSPoint(x: 0, y: maxScrollY))
+            scrollView.reflectScrolledClipView(scrollView.contentView)
+        }
+
+        if abs(oldHeight - newHeight) > 0.5 || abs(oldMax - maxHeight) > 0.5 {
+            scrollView.invalidateIntrinsicContentSize()
+        }
+    }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView: VerticalCardsNSScrollView, context: Context) -> CGSize? {
+        let width = (proposal.width != nil && proposal.width! > 0) ? proposal.width! : viewportWidth
+        let contentHeight = nsView.lastMeasuredHeight > 0
+            ? nsView.lastMeasuredHeight
+            : nsView.updateContentSize(forWidth: width, maxHeight: maxHeight)
+        return CGSize(width: width, height: min(maxHeight, contentHeight))
+    }
+}
+
+private final class WindowHeightSyncNSView: NSView {
+    var lastSyncKey: String = ""
+    var onWindowResolved: ((NSWindow) -> Void)?
+    var onWindowDismiss: (() -> Void)?
+    nonisolated(unsafe) var windowObservers: [NSObjectProtocol] = []
+
+    deinit {
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        super.viewWillMove(toWindow: newWindow)
+        for observer in windowObservers {
+            NotificationCenter.default.removeObserver(observer)
+        }
+        windowObservers.removeAll()
+        if newWindow == nil {
+            onWindowDismiss?()
+        }
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard let window else { return }
+        // UI palette is dark-only (white text on frosted glass); pin the host
+        // window to Dark Aqua so the material stays dark in system Light Mode.
+        window.appearance = NSAppearance(named: .darkAqua)
+        onWindowResolved?(window)
+
+        let keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.scheduleSync()
+            }
+        }
+        let resignObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onWindowDismiss?()
+            }
+        }
+        let closeObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.willCloseNotification,
+            object: window,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                self?.onWindowDismiss?()
+            }
+        }
+        windowObservers = [keyObserver, resignObserver, closeObserver]
+        scheduleSync()
+    }
+
+    func scheduleSync() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self,
+                  let window = self.window,
+                  let contentView = window.contentView else { return }
+            let fit = contentView.fittingSize
+            guard fit.width > 10, fit.height > 10 else { return }
+            let currentContent = window.contentRect(forFrameRect: window.frame).size
+            if abs(currentContent.height - fit.height) > 1.0 || abs(currentContent.width - fit.width) > 1.0 {
+                let targetFrameSize = window.frameRect(forContentRect: NSRect(origin: .zero, size: fit)).size
+                let oldFrame = window.frame
+                let newFrame = NSRect(
+                    x: oldFrame.origin.x,
+                    y: oldFrame.maxY - targetFrameSize.height,
+                    width: targetFrameSize.width,
+                    height: targetFrameSize.height
+                )
+                window.setFrame(newFrame, display: true, animate: false)
+            }
+        }
+    }
+}
+
+private struct MenuBarWindowHeightSync: NSViewRepresentable {
+    let syncKey: String
+    var onWindowResolved: ((NSWindow) -> Void)? = nil
+    var onWindowDismiss: (() -> Void)? = nil
+
+    func makeNSView(context: Context) -> WindowHeightSyncNSView {
+        let view = WindowHeightSyncNSView(frame: .zero)
+        view.lastSyncKey = syncKey
+        view.onWindowResolved = onWindowResolved
+        view.onWindowDismiss = onWindowDismiss
+        return view
+    }
+
+    func updateNSView(_ nsView: WindowHeightSyncNSView, context: Context) {
+        nsView.onWindowResolved = onWindowResolved
+        nsView.onWindowDismiss = onWindowDismiss
+        if nsView.lastSyncKey != syncKey {
+            nsView.lastSyncKey = syncKey
+            nsView.scheduleSync()
+        }
     }
 }

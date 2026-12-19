@@ -91,6 +91,27 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
     }
 
     public func collect(machineId: String, now: Date) async throws -> [QuotaReport] {
+        let spend = LocalSpendScanner.shared.collectClaudeSpend(now: now)
+        let report = await collectQuotaOnly(machineId: machineId, now: now)
+        return [
+            QuotaReport(
+                machineId: report.machineId,
+                accountId: report.accountId,
+                accountLabel: report.accountLabel,
+                provider: report.provider,
+                plan: report.plan,
+                status: report.status,
+                errorMessage: report.errorMessage,
+                windows: report.windows,
+                costUsdToday: spend.todayCostUsd,
+                fetchedAt: report.fetchedAt,
+                source: report.source,
+                hourlySpend: spend.buckets
+            )
+        ]
+    }
+
+    private func collectQuotaOnly(machineId: String, now: Date) async -> QuotaReport {
         let hadCachedBefore = lock.withLock { cachedCredentials != nil }
         let credentials = await loadLocalCredentials(forceReload: false)
         let plan = AdapterUtilities.capitalizePlan(credentials?.subscriptionType ?? "Pro")
@@ -98,23 +119,21 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
 
         guard let creds = credentials, !creds.accessToken.isEmpty else {
             if let cacheReport = loadUsageCacheFallback(machineId: machineId, accountId: accountId, plan: plan, now: now) {
-                return [cacheReport]
+                return cacheReport
             }
-            return [
-                QuotaReport(
-                    machineId: machineId,
-                    accountId: accountId,
-                    accountLabel: "Claude Code",
-                    provider: .claude,
-                    plan: plan,
-                    status: .authExpired,
-                    errorMessage: "未检测到 Claude Code 登录凭证（请先在终端运行 claude 登录）",
-                    windows: [],
-                    costUsdToday: 0,
-                    fetchedAt: ISO8601Helper.formatFractional(now),
-                    source: .localTokenApi
-                )
-            ]
+            return QuotaReport(
+                machineId: machineId,
+                accountId: accountId,
+                accountLabel: "Claude Code",
+                provider: .claude,
+                plan: plan,
+                status: .authExpired,
+                errorMessage: "未检测到 Claude Code 登录凭证（请先在终端运行 claude 登录）",
+                windows: [],
+                costUsdToday: 0,
+                fetchedAt: ISO8601Helper.formatFractional(now),
+                source: .localTokenApi
+            )
         }
 
         do {
@@ -128,7 +147,7 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
             lock.withLock {
                 lastSuccessReport = report
             }
-            return [report]
+            return report
         } catch let apiError as ClaudeAPIError {
             switch apiError {
             case .unauthorized:
@@ -147,7 +166,7 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
                                 now: now
                             )
                             lock.withLock { lastSuccessReport = retried }
-                            return [retried]
+                            return retried
                         } catch {
                             // Fall through to authExpired below
                         }
@@ -156,38 +175,36 @@ public final class ClaudeAdapter: QuotaAdapter, @unchecked Sendable {
                     lock.withLock { cachedCredentials = nil }
                 }
 
-                return [
-                    QuotaReport(
-                        machineId: machineId,
-                        accountId: accountId,
-                        accountLabel: "Claude Code",
-                        provider: .claude,
-                        plan: plan,
-                        status: .authExpired,
-                        errorMessage: "Claude OAuth 登录态已过期，请在终端重新登录 claude",
-                        windows: [],
-                        costUsdToday: 0,
-                        fetchedAt: ISO8601Helper.formatFractional(now),
-                        source: .localTokenApi
-                    )
-                ]
+                return QuotaReport(
+                    machineId: machineId,
+                    accountId: accountId,
+                    accountLabel: "Claude Code",
+                    provider: .claude,
+                    plan: plan,
+                    status: .authExpired,
+                    errorMessage: "Claude OAuth 登录态已过期，请在终端重新登录 claude",
+                    windows: [],
+                    costUsdToday: 0,
+                    fetchedAt: ISO8601Helper.formatFractional(now),
+                    source: .localTokenApi
+                )
             case .rateLimited, .httpError, .invalidPayload:
-                return [fallbackReport(
+                return fallbackReport(
                     machineId: machineId,
                     accountId: accountId,
                     plan: plan,
                     now: now,
                     reason: apiError.localizedDescription
-                )]
+                )
             }
         } catch {
-            return [fallbackReport(
+            return fallbackReport(
                 machineId: machineId,
                 accountId: accountId,
                 plan: plan,
                 now: now,
                 reason: "Anthropic 接口网络异常: \(error.localizedDescription)"
-            )]
+            )
         }
     }
 

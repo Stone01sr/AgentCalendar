@@ -6,11 +6,12 @@ import AgentCalendarCore
 func resolveExecutablePath() -> String {
     if let bundleExe = Bundle.main.executablePath,
        FileManager.default.isExecutableFile(atPath: bundleExe) {
-        return URL(fileURLWithPath: bundleExe).standardizedFileURL.path
+        // Resolve symlinks (e.g. Homebrew's `agentcalendar` shim) so launchd plists point at the real bundle binary.
+        return URL(fileURLWithPath: bundleExe).resolvingSymlinksInPath().standardizedFileURL.path
     }
     let arg0 = CommandLine.arguments.first ?? "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
     if arg0.hasPrefix("/") {
-        return URL(fileURLWithPath: arg0).standardizedFileURL.path
+        return URL(fileURLWithPath: arg0).resolvingSymlinksInPath().standardizedFileURL.path
     }
     let cwd = FileManager.default.currentDirectoryPath
     return URL(fileURLWithPath: arg0, relativeTo: URL(fileURLWithPath: cwd)).standardizedFileURL.path
@@ -69,6 +70,7 @@ func printUsage() {
       \(exe)                              启动菜单栏应用 (默认 all-in-one)
       \(exe) host                         开启本机接收模式并输出加入口令
       \(exe) join --hub <URL> --token <T> 加入主 Mac，自动写入配置并后台常驻上报
+      \(exe) restart                      重启本机后台采集服务
       \(exe) unjoin                       卸载本机后台采集服务并恢复单机配置
 
     高级参数:
@@ -91,12 +93,10 @@ case "host":
         let updated = try MultiMacManager.enableHubSharing(currentConfig: current)
         let addrs = MultiMacManager.detectLocalHostAddresses()
         let preferredIP = addrs.first?.ip ?? "127.0.0.1"
-        let exe = resolveExecutablePath()
         let cmd = MultiMacManager.buildJoinCommand(
             hostIP: preferredIP,
             port: updated.hubPort,
-            token: updated.hubReportToken ?? "",
-            executablePath: exe
+            token: updated.hubReportToken ?? ""
         )
         print("[AgentCalendar] 已开启多台 Mac 接收模式 (0.0.0.0:\(updated.hubPort))")
         print("在第二台 Mac 上运行以下命令即可自动加入并后台上报：")
@@ -169,6 +169,7 @@ case "join":
             }
             print("✓ 已安装并启动开机后台常驻: \(plistPath)")
             print("  日志目录: \(logDir)")
+            print("  如需重启后台采集: \(exe) restart")
             print("  如需停止并退出汇总: \(exe) unjoin")
         }
         exit(0)
@@ -176,6 +177,45 @@ case "join":
         fputs("加入失败: \(error.localizedDescription)\n", stderr)
         exit(1)
     }
+
+case "restart":
+    let plistPath = MultiMacManager.defaultCollectorLaunchAgentPath()
+    guard FileManager.default.fileExists(atPath: plistPath) else {
+        fputs("重启失败: 未找到已安装的后台采集服务 (\(plistPath))，请先运行 join 加入主 Mac\n", stderr)
+        exit(1)
+    }
+
+    let uid = getuid()
+    let domain = "gui/\(uid)"
+    let serviceTarget = "\(domain)/\(MultiMacManager.collectorLaunchAgentLabel)"
+    let kickstartRes = runSyncCommand("/bin/launchctl", ["kickstart", "-k", serviceTarget])
+    if kickstartRes.code != 0 {
+        _ = runSyncCommand("/bin/launchctl", ["bootout", domain, plistPath])
+        let bootRes = runSyncCommand("/bin/launchctl", ["bootstrap", domain, plistPath])
+        if bootRes.code != 0 {
+            _ = runSyncCommand("/bin/launchctl", ["unload", "-w", plistPath])
+            let loadRes = runSyncCommand("/bin/launchctl", ["load", "-w", plistPath])
+            if loadRes.code != 0 {
+                let err = loadRes.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                fputs("重启失败: launchctl 启动失败\(err.isEmpty ? "" : " (\(err))")\n", stderr)
+                exit(1)
+            }
+        }
+    }
+
+    print("✓ 已重启后台采集服务 (\(MultiMacManager.collectorLaunchAgentLabel))")
+    if FileManager.default.fileExists(atPath: AppConfig.defaultConfigFilePath) {
+        let current = AppConfig.load()
+        if current.role == .collector {
+            let reachable = probeHubHealth(hubUrl: current.hubUrl)
+            if reachable {
+                print("✓ 主 Mac Hub 连通性检查通过 (\(current.hubUrl))")
+            } else {
+                print("! 暂未连上主 Mac (\(current.hubUrl)/health)，后台服务将继续自动重试")
+            }
+        }
+    }
+    exit(0)
 
 case "unjoin":
     let plistPath = MultiMacManager.defaultCollectorLaunchAgentPath()

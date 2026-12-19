@@ -83,7 +83,7 @@ struct MultiMacManagerTests {
         #expect(opts.installLaunchAgent == false)
     }
 
-    @Test("buildJoinCommand and renderCollectorLaunchAgentPlist format cleanly")
+    @Test("buildJoinCommand, buildRestartCommand, buildUnjoinCommand, and renderCollectorLaunchAgentPlist format cleanly")
     func joinCommandAndPlist() {
         let cmd = MultiMacManager.buildJoinCommand(
             hostIP: "100.64.0.12",
@@ -92,6 +92,26 @@ struct MultiMacManagerTests {
             executablePath: "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
         )
         #expect(cmd == "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar join --hub http://100.64.0.12:18920 --token ac_abc")
+
+        let restartCmd = MultiMacManager.buildRestartCommand(
+            executablePath: "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
+        )
+        #expect(restartCmd == "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar restart")
+
+        let unjoinCmd = MultiMacManager.buildUnjoinCommand(
+            executablePath: "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar"
+        )
+        #expect(unjoinCmd == "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar unjoin")
+
+        let spacedRestartCmd = MultiMacManager.buildRestartCommand(
+            executablePath: "/Applications/My Apps/AgentCalendar"
+        )
+        #expect(spacedRestartCmd == "\"/Applications/My Apps/AgentCalendar\" restart")
+
+        let spacedUnjoinCmd = MultiMacManager.buildUnjoinCommand(
+            executablePath: "/Applications/My Apps/AgentCalendar"
+        )
+        #expect(spacedUnjoinCmd == "\"/Applications/My Apps/AgentCalendar\" unjoin")
 
         let plist = MultiMacManager.renderCollectorLaunchAgentPlist(
             executablePath: "/Applications/AgentCalendar.app/Contents/MacOS/AgentCalendar",

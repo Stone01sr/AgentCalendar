@@ -179,6 +179,110 @@ struct HubHTTPServerTests {
         }
         #expect(receivedAccount == true)
     }
+
+    @Test("All-in-one Hub hides remote machine data when sharing is disabled and shows all when enabled")
+    func allInOneHidesRemoteMachineWhenSharingDisabled() async throws {
+        let store = try SQLiteQuotaStore(databasePath: ":memory:")
+        let now = Date()
+        let reset = ISO8601Helper.format(now.addingTimeInterval(3600))
+
+        let localReport = QuotaReport(
+            machineId: "mac-local",
+            accountId: "claude-local",
+            accountLabel: "Claude Code",
+            provider: .claude,
+            plan: "Pro",
+            status: .ok,
+            errorMessage: nil,
+            windows: [QuotaWindow(windowType: .h5, used: 15, limit: 100, unit: .ratio, resetAt: reset)],
+            costUsdToday: 0,
+            fetchedAt: ISO8601Helper.formatFractional(now),
+            source: .localTokenApi
+        )
+        let remoteReport = QuotaReport(
+            machineId: "mac-remote",
+            accountId: "claude-remote",
+            accountLabel: "Claude Code",
+            provider: .claude,
+            plan: "Max",
+            status: .ok,
+            errorMessage: nil,
+            windows: [QuotaWindow(windowType: .h5, used: 55, limit: 100, unit: .ratio, resetAt: reset)],
+            costUsdToday: 0,
+            fetchedAt: ISO8601Helper.formatFractional(now),
+            source: .localTokenApi
+        )
+        try store.ingest(reports: [localReport, remoteReport], receivedAt: now)
+
+        let session = URLSession(configuration: .ephemeral)
+
+        // Sharing disabled (127.0.0.1) in .allInOne -> only local machine
+        let disabledConfig = AppConfig(
+            role: .allInOne,
+            machineId: "mac-local",
+            hubBindHost: "127.0.0.1",
+            hubPort: 0,
+            databasePath: ":memory:"
+        )
+        let disabledServer = HubHTTPServer(store: store, config: disabledConfig)
+        let disabledPort = try await disabledServer.start()
+        defer { disabledServer.stop() }
+
+        let (disabledData, disabledResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(disabledPort)/api/v1/quotas/latest")!)
+        #expect((disabledResp as? HTTPURLResponse)?.statusCode == 200)
+        let disabledAgg = try JSONDecoder().decode(AggregatedQuotasResponse.self, from: disabledData)
+        #expect(disabledAgg.machines.map(\.machineId) == ["mac-local"])
+        #expect(disabledAgg.accounts.count == 1)
+        #expect(disabledAgg.accounts[0].accountId == "claude-local")
+        #expect(disabledAgg.accounts[0].accountLabel == "Claude Code")
+
+        // Sharing enabled (0.0.0.0) in .allInOne -> both machines with disambiguated labels
+        let enabledConfig = AppConfig(
+            role: .allInOne,
+            machineId: "mac-local",
+            hubBindHost: "0.0.0.0",
+            hubPort: 0,
+            databasePath: ":memory:"
+        )
+        let enabledServer = HubHTTPServer(store: store, config: enabledConfig)
+        let enabledPort = try await enabledServer.start()
+        defer { enabledServer.stop() }
+
+        let (enabledData, enabledResp) = try await session.data(from: URL(string: "http://127.0.0.1:\(enabledPort)/api/v1/quotas/latest")!)
+        #expect((enabledResp as? HTTPURLResponse)?.statusCode == 200)
+        let enabledAgg = try JSONDecoder().decode(AggregatedQuotasResponse.self, from: enabledData)
+        #expect(Set(enabledAgg.machines.map(\.machineId)) == Set(["mac-local", "mac-remote"]))
+        #expect(enabledAgg.accounts.count == 2)
+        #expect(Set(enabledAgg.accounts.map(\.accountLabel)) == Set(["Claude Code · mac-local", "Claude Code · mac-remote"]))
+    }
+
+    @Test("CollectorScheduler pause and resume control loop lifecycle")
+    func collectorSchedulerPauseResume() async throws {
+        let cfg = AppConfig(
+            role: .collector,
+            machineId: "mac-pause-test",
+            hubUrl: "http://127.0.0.1:19999",
+            pollIntervalSeconds: 60,
+            enabledAdapters: ["mock"]
+        )
+        let scheduler = CollectorScheduler(config: cfg)
+        #expect(scheduler.isPaused == false)
+        #expect(scheduler.isRunningLoop == false)
+
+        scheduler.start()
+        #expect(scheduler.isRunningLoop == true)
+
+        scheduler.pause()
+        #expect(scheduler.isPaused == true)
+        #expect(scheduler.isRunningLoop == false)
+
+        scheduler.resume(triggerImmediately: false)
+        #expect(scheduler.isPaused == false)
+        #expect(scheduler.isRunningLoop == true)
+
+        scheduler.stop()
+        #expect(scheduler.isRunningLoop == false)
+    }
 }
 
 private final class UpdatesBox: @unchecked Sendable {

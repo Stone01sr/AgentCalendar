@@ -207,4 +207,33 @@ struct RealAdaptersTests {
         #expect(cfg.enabledAdapters == ["claude", "codex", "agy"])
         #expect(cfg.pollIntervalSeconds == 120)
     }
+
+    @Test("CodexAdapter tail-reads large session JSONL files without loading entire file")
+    func codexTailReadLargeSessionFile() throws {
+        let tmpFile = FileManager.default.temporaryDirectory
+            .appendingPathComponent("codex-large-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: tmpFile) }
+
+        let fillerLine = "{\"type\":\"message\",\"content\":\"" + String(repeating: "x", count: 512) + "\"}\n"
+        var largeText = String(repeating: fillerLine, count: 450) // > 220 KB
+        largeText += "{\"timestamp\":\"2026-12-18T08:00:00Z\",\"payload\":{\"rate_limits\":{\"primary\":{\"used_percent\":29.5,\"window_minutes\":300,\"resets_at\":1797600000},\"secondary\":{\"used_percent\":41.0,\"window_minutes\":10080,\"resets_at\":1798000000},\"plan_type\":\"pro\"}}}\n"
+        try largeText.write(to: tmpFile, atomically: true, encoding: .utf8)
+
+        let tail = try #require(CodexAdapter.readTailUTF8(of: tmpFile, maxBytes: 128 * 1024))
+        #expect(tail.utf8.count <= 128 * 1024)
+
+        var parsed: QuotaReport?
+        let now = Date()
+        for line in tail.split(separator: "\n").reversed() where line.contains("rate_limits") {
+            if let data = String(line).data(using: .utf8),
+               let report = CodexAdapter.parseSessionRateLimitsLine(data, machineId: "mac-a", accountId: "codex-a", now: now) {
+                parsed = report
+                break
+            }
+        }
+        let result = try #require(parsed)
+        #expect(result.plan == "Pro")
+        #expect(result.windows.first(where: { $0.windowType == .h5 })?.used == 29.5)
+        #expect(result.windows.first(where: { $0.windowType == .d7 })?.used == 41.0)
+    }
 }

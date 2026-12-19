@@ -4,6 +4,7 @@ import AgentCalendarCore
 struct AgentCardView: View {
     let account: AggregatedAccountCard
     let now: Date
+    var onHoverWindow: ((HoverBreakdownTarget?, CGFloat) -> Void)? = nil
 
     var body: some View {
         let badgeColor = DesignTokens.badgeTextColor(for: account.badgeTone)
@@ -19,15 +20,19 @@ struct AgentCardView: View {
                     .font(.system(size: 12, weight: .medium))
                     .foregroundStyle(DesignTokens.textPrimary)
                     .lineLimit(1)
+                    .truncationMode(.tail)
+                    .help("\(account.accountLabel) · 节点: \(account.primaryMachineId) · ID: \(account.accountId)")
 
                 Text(account.badgeText)
                     .font(.system(size: 10))
                     .foregroundStyle(badgeColor)
+                    .fixedSize()
 
                 if account.reportingMachines.count > 1 {
                     Text("\(account.onlineMachines.count)/\(account.reportingMachines.count)机")
                         .font(.system(size: 9.5, design: .monospaced))
                         .foregroundStyle(DesignTokens.textMuted)
+                        .fixedSize()
                         .help("共享池上报节点: \(account.reportingMachines.joined(separator: ", "))")
                 }
 
@@ -36,6 +41,7 @@ struct AgentCardView: View {
                 Text(DesignTokens.formatHMS(account.fetchedDate))
                     .font(.system(size: 9.5, design: .monospaced))
                     .foregroundStyle(DesignTokens.textMuted)
+                    .fixedSize()
             }
 
             if account.isOffline {
@@ -57,12 +63,15 @@ struct AgentCardView: View {
                     .foregroundStyle(DesignTokens.textMuted)
                     .padding(.leading, 14)
             } else {
-                VStack(spacing: 6) {
+                VStack(spacing: 4) {
                     ForEach(account.windows) { window in
                         WindowProgressRow(
+                            accountId: account.id,
+                            accountLabel: account.accountLabel,
                             provider: account.provider,
                             window: window,
-                            now: now
+                            now: now,
+                            onHoverWindow: onHoverWindow
                         )
                     }
                 }
@@ -75,16 +84,24 @@ struct AgentCardView: View {
 }
 
 private struct WindowProgressRow: View {
+    let accountId: String
+    let accountLabel: String
     let provider: Provider
     let window: AggregatedWindow
     let now: Date
+    var onHoverWindow: ((HoverBreakdownTarget?, CGFloat) -> Void)? = nil
 
     @State private var isHoveringPace = false
+    @State private var isHoveringRow = false
+
+    private var supportsBreakdown: Bool {
+        window.windowType.supportsBreakdownSlices
+    }
 
     var body: some View {
         let usedPct = min(100, max(0, window.usedPercent))
         let pacePct = min(100, max(0, window.pacePercent))
-        let fillColor = DesignTokens.densityColor(for: provider, densityPercent: usedPct)
+        let fillColor = DesignTokens.densityColor(for: provider, densityPercent: window.densityPercent)
         let countdownText = window.resetDate != nil
             ? DesignTokens.formatCountdown(to: window.resetDate, from: now)
             : "未激活"
@@ -158,6 +175,24 @@ private struct WindowProgressRow: View {
             .font(.system(size: 9.5, design: .monospaced))
             .frame(width: 82, alignment: .trailing)
             .lineLimit(1)
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 2)
+        .background(
+            RoundedRectangle(cornerRadius: 5, style: .continuous)
+                .fill(isHoveringRow && supportsBreakdown ? Color.white.opacity(0.06) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            guard supportsBreakdown else { return }
+            isHoveringRow = hovering
+            let target = HoverBreakdownTarget.fromWindow(
+                accountId: accountId,
+                accountLabel: accountLabel,
+                provider: provider,
+                window: window
+            )
+            onHoverWindow?(target, hovering ? NSEvent.mouseLocation.y : -1)
         }
     }
 }
