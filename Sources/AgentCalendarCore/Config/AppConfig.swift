@@ -205,6 +205,20 @@ public struct AppConfig: Codable, Sendable, Equatable {
         return config
     }
 
+    public static func hasExplicitRoleOverride(
+        arguments: [String] = CommandLine.arguments,
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> Bool {
+        if let roleStr = environment["AGENT_CALENDAR_ROLE"], AppRole(rawValue: roleStr) != nil {
+            return true
+        }
+        let cli = parseCLI(arguments: arguments)
+        if let roleStr = cli["role"], AppRole(rawValue: roleStr) != nil {
+            return true
+        }
+        return false
+    }
+
     private static func parseCLI(arguments: [String]) -> [String: String] {
         var result: [String: String] = [:]
         var idx = 1

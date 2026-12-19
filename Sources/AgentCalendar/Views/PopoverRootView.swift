@@ -162,6 +162,132 @@ struct PopoverRootView: View {
 
     private var multiMacPopover: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if viewModel.isJoinedCollector {
+                joinedCollectorPopoverContent
+            } else {
+                hostSharingPopoverContent
+            }
+        }
+        .padding(12)
+        .frame(width: 288)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Color(hex: 0x1B1E28).opacity(0.97))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+        )
+        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
+    }
+
+    @ViewBuilder
+    private var joinedCollectorPopoverContent: some View {
+        HStack {
+            Text("已加入多台 Mac 汇总")
+                .font(.system(size: 11.5, weight: .semibold))
+                .foregroundStyle(Color.white.opacity(0.95))
+
+            Spacer()
+
+            Text(joinedConnectionText)
+                .font(.system(size: 9.5, weight: .medium))
+                .foregroundStyle(joinedConnectionColor)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(
+                    Capsule()
+                        .fill(joinedConnectionColor.opacity(0.16))
+                )
+        }
+
+        if let err = viewModel.sharingErrorMessage {
+            Text(err)
+                .font(.system(size: 10))
+                .foregroundStyle(Color(hex: 0xFCA5A5))
+        }
+
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Text("主 Mac")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                Text(viewModel.hubUrl)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            HStack(spacing: 6) {
+                Text("本机 ID")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                Text(viewModel.localMachineId)
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.88))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+        }
+        .padding(8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.black.opacity(0.28))
+        )
+
+        Text("后台采集服务正在向主 Mac 上报额度，当前窗口展示的是主 Mac 的汇总视图。")
+            .font(.system(size: 9.5))
+            .foregroundStyle(Color.white.opacity(0.62))
+            .fixedSize(horizontal: false, vertical: true)
+
+        if !viewModel.machines.isEmpty {
+            reportingMachinesSection
+        }
+
+        Button {
+            viewModel.leaveJoinedHub()
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: "stop.circle")
+                    .font(.system(size: 10, weight: .medium))
+                Text(viewModel.isTogglingSharing ? "正在退出..." : "退出汇总（恢复本机模式）")
+                    .font(.system(size: 10.5, weight: .medium))
+            }
+            .foregroundStyle(Color(hex: 0xFCA5A5))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color(hex: 0x7F1D1D).opacity(0.45))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .stroke(Color(hex: 0xF87171).opacity(0.35), lineWidth: 0.8)
+                    )
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(viewModel.isTogglingSharing)
+    }
+
+    private var joinedConnectionText: String {
+        switch viewModel.connectionState {
+        case .connected: return "已连接"
+        case .connecting: return "连接中"
+        case .disconnected: return "未连接"
+        }
+    }
+
+    private var joinedConnectionColor: Color {
+        switch viewModel.connectionState {
+        case .connected: return DesignTokens.emeraldTick
+        case .connecting: return Color(hex: 0xFCD34D)
+        case .disconnected: return Color(hex: 0xFCA5A5)
+        }
+    }
+
+    @ViewBuilder
+    private var hostSharingPopoverContent: some View {
             HStack {
                 Text("多台 Mac 汇总")
                     .font(.system(size: 11.5, weight: .semibold))
@@ -229,24 +355,71 @@ struct PopoverRootView: View {
                     multiMacCommandButton(kind: .restart, title: "重启采集", icon: "arrow.clockwise")
                     multiMacCommandButton(kind: .unjoin, title: "停止采集", icon: "stop.circle", isDestructive: true)
                 }
+
+                reportingMachinesSection
             } else {
                 Text("开启后本机将监听 0.0.0.0:\(viewModel.hubPort) 并生成鉴权口令，接收其他 Mac 上报的额度。")
                     .font(.system(size: 10))
                     .foregroundStyle(Color.white.opacity(0.68))
                     .fixedSize(horizontal: false, vertical: true)
             }
+    }
+
+    private var reportingMachinesSection: some View {
+        let statuses = viewModel.reportingMachineStatuses
+        let remote = statuses.filter { !$0.isLocal }
+        let onlineRemote = remote.filter(\.isOnline).count
+
+        return VStack(alignment: .leading, spacing: 6) {
+            Rectangle()
+                .fill(Color.white.opacity(0.10))
+                .frame(height: 1)
+
+            HStack {
+                Text("上报中的 Mac")
+                    .font(.system(size: 10.5, weight: .semibold))
+                    .foregroundStyle(Color.white.opacity(0.90))
+                Spacer()
+                Text(remote.isEmpty ? "暂无其他 Mac" : "其他 Mac \(onlineRemote)/\(remote.count) 台在线")
+                    .font(.system(size: 9.5, design: .monospaced))
+                    .foregroundStyle(onlineRemote > 0 ? DesignTokens.emeraldTick : Color.white.opacity(0.55))
+            }
+
+            if remote.isEmpty {
+                Text("在另一台 Mac 运行加入命令后，将在这里显示。")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(Color.white.opacity(0.55))
+            }
+
+            ForEach(statuses) { status in
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(status.isOnline ? DesignTokens.emeraldTick : Color.white.opacity(0.30))
+                        .frame(width: 6, height: 6)
+                    Text(status.machineId)
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(status.isOnline ? 0.90 : 0.55))
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                    if status.isLocal {
+                        Text("本机")
+                            .font(.system(size: 8.5, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.70))
+                            .padding(.horizontal, 4)
+                            .padding(.vertical, 1)
+                            .background(
+                                RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                    .fill(Color.white.opacity(0.12))
+                            )
+                    }
+                    Spacer(minLength: 4)
+                    Text(viewModel.lastSeenText(for: status))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(Color.white.opacity(status.isOnline ? 0.60 : 0.42))
+                        .lineLimit(1)
+                }
+            }
         }
-        .padding(12)
-        .frame(width: 288)
-        .background(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color(hex: 0x1B1E28).opacity(0.97))
-                .overlay(
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.white.opacity(0.18), lineWidth: 1)
-                )
-        )
-        .shadow(color: .black.opacity(0.5), radius: 12, y: 6)
     }
 
     private func multiMacCommandButton(
@@ -441,8 +614,8 @@ struct PopoverRootView: View {
                         Image(systemName: "antenna.radiowaves.left.and.right")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(
-                                viewModel.isSharingEnabled
-                                    ? DesignTokens.emeraldTick
+                                (viewModel.isSharingEnabled || viewModel.isJoinedCollector)
+                                    ? (viewModel.isJoinedCollector ? joinedConnectionColor : DesignTokens.emeraldTick)
                                     : ((isHoveringMultiMac || showMultiMacPanel) ? Color.white : Color.white.opacity(0.65))
                             )
                             .frame(width: 24, height: 24)
@@ -450,12 +623,29 @@ struct PopoverRootView: View {
                                 RoundedRectangle(cornerRadius: 6, style: .continuous)
                                     .fill((isHoveringMultiMac || showMultiMacPanel) ? Color.white.opacity(0.15) : Color.clear)
                             )
+                            .overlay(alignment: .topTrailing) {
+                                if viewModel.isSharingEnabled && viewModel.onlineRemoteMachineCount > 0 {
+                                    Text("\(viewModel.onlineRemoteMachineCount)")
+                                        .font(.system(size: 8, weight: .bold, design: .rounded))
+                                        .foregroundStyle(Color.black.opacity(0.85))
+                                        .padding(.horizontal, 3)
+                                        .frame(minWidth: 11, minHeight: 11)
+                                        .background(Capsule().fill(DesignTokens.emeraldTick))
+                                        .offset(x: 2, y: -1)
+                                }
+                            }
                     }
                     .buttonStyle(.plain)
                     .onHover { hovering in
                         isHoveringMultiMac = hovering
                     }
-                    .help(viewModel.isSharingEnabled ? "多台 Mac 汇总已开启（点击查看加入口令）" : "配置多台 Mac 汇总")
+                    .help(
+                        viewModel.isJoinedCollector
+                            ? "已加入多台 Mac 汇总（\(viewModel.hubUrl)）"
+                            : (viewModel.isSharingEnabled
+                                ? "多台 Mac 汇总已开启 · \(viewModel.onlineRemoteMachineCount) 台其他 Mac 正在上报（点击查看详情）"
+                                : "配置多台 Mac 汇总")
+                    )
 
                     Button {
                         viewModel.manualRefresh()

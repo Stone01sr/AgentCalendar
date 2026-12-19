@@ -15,6 +15,14 @@ enum MultiMacCommandKind: String, CaseIterable {
     case unjoin
 }
 
+struct ReportingMachineStatus: Identifiable, Equatable {
+    var id: String { machineId }
+    let machineId: String
+    let isLocal: Bool
+    let isOnline: Bool
+    let lastSeenAt: Date?
+}
+
 enum MenuBarHealthTone {
     case emerald
     case amber
@@ -41,6 +49,8 @@ final class QuotaViewModel {
 
     // Multi-Mac sharing state
     var isSharingEnabled: Bool
+    var isJoinedCollector: Bool
+    var hubUrl: String
     var isTogglingSharing = false
     var hubPort: UInt16
     var hubReportToken: String?
@@ -48,6 +58,8 @@ final class QuotaViewModel {
     var selectedAddressIP: String = ""
     var sharingErrorMessage: String?
     var copiedCommand: MultiMacCommandKind? = nil
+    var localMachineId: String
+    var machineOfflineThreshold: TimeInterval
 
     private var streamClient: HubStreamClient
     private var localCollector: CollectorScheduler?
@@ -58,8 +70,12 @@ final class QuotaViewModel {
         self.localCollector = localCollector
         self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
         self.isSharingEnabled = config.isMultiMacSharingEnabled
+        self.isJoinedCollector = config.role == .collector
+        self.hubUrl = config.hubUrl
         self.hubPort = config.hubPort
         self.hubReportToken = config.hubReportToken
+        self.localMachineId = config.machineId
+        self.machineOfflineThreshold = config.offlineThresholdSeconds
         refreshHostAddresses()
     }
 
@@ -106,8 +122,12 @@ final class QuotaViewModel {
         self.localCollector = localCollector
         self.streamClient = HubStreamClient(hubUrl: config.hubUrl, token: config.hubReportToken)
         self.isSharingEnabled = config.isMultiMacSharingEnabled
+        self.isJoinedCollector = config.role == .collector
+        self.hubUrl = config.hubUrl
         self.hubPort = config.hubPort
         self.hubReportToken = config.hubReportToken
+        self.localMachineId = config.machineId
+        self.machineOfflineThreshold = config.offlineThresholdSeconds
         refreshHostAddresses()
 
         streamClient.start(
@@ -165,6 +185,21 @@ final class QuotaViewModel {
         Task {
             do {
                 _ = try await AppRuntimeBootstrap.shared.setHubSharing(enabled: enabled)
+                self.refreshHostAddresses()
+            } catch {
+                self.sharingErrorMessage = error.localizedDescription
+            }
+            self.isTogglingSharing = false
+        }
+    }
+
+    func leaveJoinedHub() {
+        guard !isTogglingSharing else { return }
+        isTogglingSharing = true
+        sharingErrorMessage = nil
+        Task {
+            do {
+                _ = try await AppRuntimeBootstrap.shared.leaveJoinedHub()
                 self.refreshHostAddresses()
             } catch {
                 self.sharingErrorMessage = error.localizedDescription
@@ -257,6 +292,48 @@ final class QuotaViewModel {
 
     var onlineMachineCount: Int {
         machines.filter { !$0.isOffline }.count
+    }
+
+    /// Machines that have reported to this hub, local first, then online, then most recent report.
+    /// Online state is re-evaluated against the local clock so a silent Mac turns offline even
+    /// when no new SSE push arrives.
+    var reportingMachineStatuses: [ReportingMachineStatus] {
+        machines.map { record in
+            let lastSeen = ISO8601Helper.parse(record.lastSeenAt)
+            let staleByClock = lastSeen.map { now.timeIntervalSince($0) > machineOfflineThreshold } ?? true
+            return ReportingMachineStatus(
+                machineId: record.machineId,
+                isLocal: record.machineId == localMachineId,
+                isOnline: !record.isOffline && !staleByClock,
+                lastSeenAt: lastSeen
+            )
+        }
+        .sorted { lhs, rhs in
+            if lhs.isLocal != rhs.isLocal { return lhs.isLocal }
+            if lhs.isOnline != rhs.isOnline { return lhs.isOnline }
+            return (lhs.lastSeenAt ?? .distantPast) > (rhs.lastSeenAt ?? .distantPast)
+        }
+    }
+
+    /// Number of *other* Macs currently reporting to this hub.
+    var onlineRemoteMachineCount: Int {
+        reportingMachineStatuses.filter { !$0.isLocal && $0.isOnline }.count
+    }
+
+    func lastSeenText(for status: ReportingMachineStatus) -> String {
+        guard let lastSeen = status.lastSeenAt else { return "从未上报" }
+        let seconds = max(0, now.timeIntervalSince(lastSeen))
+        let ago: String
+        if seconds < 60 {
+            ago = "刚刚"
+        } else if seconds < 3600 {
+            ago = "\(Int(seconds / 60)) 分钟前"
+        } else if seconds < 86_400 {
+            ago = "\(Int(seconds / 3600)) 小时前"
+        } else {
+            ago = "\(Int(seconds / 86_400)) 天前"
+        }
+        return status.isOnline ? "\(ago)上报" : "离线 · \(ago)"
     }
 
     var headerSourceSummary: String {

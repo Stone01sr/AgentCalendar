@@ -122,4 +122,13 @@ struct MultiMacManagerTests {
         #expect(plist.contains("<string>collector</string>"))
         #expect(plist.contains("<true/>"))
     }
+
+    @Test("Explicit role override detection distinguishes launchd collector from direct app launch")
+    func explicitRoleOverrideDetection() {
+        #expect(!AppConfig.hasExplicitRoleOverride(arguments: ["AgentCalendar"], environment: [:]))
+        #expect(AppConfig.hasExplicitRoleOverride(arguments: ["AgentCalendar", "--role", "collector"], environment: [:]))
+        #expect(AppConfig.hasExplicitRoleOverride(arguments: ["AgentCalendar", "--role=collector"], environment: [:]))
+        #expect(AppConfig.hasExplicitRoleOverride(arguments: ["AgentCalendar"], environment: ["AGENT_CALENDAR_ROLE": "collector"]))
+        #expect(!AppConfig.hasExplicitRoleOverride(arguments: ["AgentCalendar", "--role", "invalid"], environment: [:]))
+    }
 }

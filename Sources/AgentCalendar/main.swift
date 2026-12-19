@@ -241,6 +241,7 @@ default:
 }
 
 let config = AppConfig.load()
+let explicitRole = AppConfig.hasExplicitRoleOverride()
 
 switch config.role {
 case .hub:
@@ -278,12 +279,26 @@ case .hub:
     }
 
 case .collector:
-    let collector = CollectorScheduler(config: config)
-    print("[AgentCalendar Collector] Machine ID: \(config.machineId)")
-    print("[AgentCalendar Collector] Reporting to: \(config.hubUrl)/api/v1/quotas/report")
-    print("[AgentCalendar Collector] Adapters: \(config.enabledAdapters.joined(separator: ", ")) | Interval: \(Int(config.pollIntervalSeconds))s")
-    collector.start()
-    dispatchMain()
+    if explicitRole {
+        let collector = CollectorScheduler(config: config)
+        print("[AgentCalendar Collector] Machine ID: \(config.machineId)")
+        print("[AgentCalendar Collector] Reporting to: \(config.hubUrl)/api/v1/quotas/report")
+        print("[AgentCalendar Collector] Adapters: \(config.enabledAdapters.joined(separator: ", ")) | Interval: \(Int(config.pollIntervalSeconds))s")
+        collector.start()
+        dispatchMain()
+    } else {
+        // User launched the .app directly on a joined Mac: open the menu bar UI
+        // connected to the remote Hub instead of spawning a headless collector.
+        do {
+            try MainActor.assumeIsolated {
+                try AppRuntimeBootstrap.shared.configureAndStart(with: config)
+            }
+            AgentCalendarMenuBarApp.main()
+        } catch {
+            fputs("[AgentCalendar] Failed to launch joined viewer mode: \(error.localizedDescription)\n", stderr)
+            exit(1)
+        }
+    }
 
 case .allInOne:
     do {
